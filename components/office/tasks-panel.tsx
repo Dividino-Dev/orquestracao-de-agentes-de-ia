@@ -15,26 +15,23 @@ import { TaskComposer } from './task-composer'
 import { TaskDetail } from './task-detail'
 import { TASK_STATUS_LABEL, type CopilotConnection, type Task } from './types'
 
-type TasksPanelProps = {
+type TaskBoardPanelProps = {
   tasks: Task[]
   agentsCount: number
   connection: CopilotConnection | null
   workspaceReady: boolean
-  selectedId: string | null
   onSelect: (id: string | null) => void
   onOpenConnection: () => void
 }
 
-export function TasksPanel({
+export function TaskBoardPanel({
   tasks,
   agentsCount,
   connection,
   workspaceReady,
-  selectedId,
   onSelect,
   onOpenConnection,
-}: TasksPanelProps) {
-  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null)
+}: TaskBoardPanelProps) {
   const busy = tasks.some((task) => task.status === 'running')
 
   function handleCreate(title: string, brief: string): boolean {
@@ -46,12 +43,42 @@ export function TasksPanel({
   }
 
   return (
-    <Panel aria-labelledby="tasks-title">
+    <Panel aria-labelledby="task-board-title">
       <PanelHeader
-        titleId="tasks-title"
-        eyebrow="Quadro de tarefas"
-        title="Trabalho em andamento"
-        hint="Descreva o que precisa ser feito. O briefing entra pelo primeiro agente e cada entrega vira a entrada do próximo."
+        titleId="task-board-title"
+        eyebrow="Quadro de tarefa"
+        title="Nova tarefa"
+        hint="Descreva o trabalho para iniciar o fluxo pelos agentes na ordem do pipeline."
+      />
+      <TaskComposer
+        agentsCount={agentsCount}
+        connected={!!connection}
+        workspaceReady={workspaceReady}
+        busy={busy}
+        onCreate={handleCreate}
+        onOpenConnection={onOpenConnection}
+      />
+    </Panel>
+  )
+}
+
+type TaskHistoryPanelProps = {
+  tasks: Task[]
+  selectedId: string | null
+  onSelect: (id: string | null) => void
+}
+
+export function TaskHistoryPanel({ tasks, selectedId, onSelect }: TaskHistoryPanelProps) {
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null)
+  const busy = tasks.some((task) => task.status === 'running')
+
+  return (
+    <Panel aria-labelledby="task-history-title">
+      <PanelHeader
+        titleId="task-history-title"
+        eyebrow="Histórico e tarefa em execução"
+        title="Histórico de tarefas"
+        hint="Acompanhe a execução atual e abra uma tarefa para ver as entregas de cada etapa."
         aside={
           tasks.length > 0 ? (
             <span className="font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
@@ -61,34 +88,24 @@ export function TasksPanel({
         }
       />
 
-      <TaskComposer
-        agentsCount={agentsCount}
-        connected={!!connection}
-        workspaceReady={workspaceReady}
-        busy={busy}
-        onCreate={handleCreate}
-        onOpenConnection={onOpenConnection}
-      />
-
       {tasks.length === 0 ? (
-        <p className="mx-5 mb-5 mt-3 text-[13px] leading-relaxed text-muted-foreground">
-          Nenhuma tarefa ainda. A primeira entrega aparece aqui passo a passo, com o texto de cada agente enquanto é
-          escrito.
+        <p className="px-5 pb-5 pt-3 text-[13px] leading-relaxed text-muted-foreground">
+          Nenhuma tarefa no histórico. As tarefas iniciadas no quadro aparecerão aqui.
         </p>
       ) : (
-        <ul className="mt-4 flex flex-col divide-y divide-border border-t border-border">
+        <ul className="mt-3 flex flex-col divide-y divide-border border-t border-border">
           {tasks.map((task) => {
             const open = task.id === selectedId
             const doneCount = task.steps.filter((step) => step.status === 'done').length
             return (
               <li key={task.id}>
-                <div className="flex items-start gap-2 px-5 py-3">
+                <div className="flex min-w-0 flex-col gap-2 px-4 py-3">
                   <button
                     type="button"
                     aria-expanded={open}
                     aria-controls={`task-body-${task.id}`}
                     onClick={() => onSelect(open ? null : task.id)}
-                    className="flex min-w-0 flex-1 items-start gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
+                    className="flex min-w-0 items-start gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
                   >
                     <ChevronRight
                       aria-hidden
@@ -108,33 +125,35 @@ export function TasksPanel({
                     </span>
                   </button>
 
-                  {task.status === 'running' ? (
-                    <Button type="button" variant="outline" size="xs" onClick={() => cancelRun(task.id)}>
-                      <Square className="size-3" />
-                      Cancelar
+                  <div className="flex flex-wrap justify-end gap-1">
+                    {task.status === 'running' ? (
+                      <Button type="button" variant="outline" size="xs" onClick={() => cancelRun(task.id)}>
+                        <Square className="size-3" />
+                        Cancelar
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant={confirmingDeleteId === task.id ? 'destructive' : 'ghost'}
+                      size="xs"
+                      onClick={() => {
+                        if (confirmingDeleteId === task.id) {
+                          removeTask(task.id)
+                          setConfirmingDeleteId(null)
+                        } else {
+                          setConfirmingDeleteId(task.id)
+                        }
+                      }}
+                      onBlur={() => {
+                        if (confirmingDeleteId === task.id) setConfirmingDeleteId(null)
+                      }}
+                      disabled={task.status === 'running'}
+                      aria-label={`Excluir tarefa ${task.title}`}
+                    >
+                      <Trash2 />
+                      {confirmingDeleteId === task.id ? 'Confirmar exclusão' : 'Excluir'}
                     </Button>
-                  ) : null}
-                  <Button
-                    type="button"
-                    variant={confirmingDeleteId === task.id ? 'destructive' : 'ghost'}
-                    size="sm"
-                    onClick={() => {
-                      if (confirmingDeleteId === task.id) {
-                        removeTask(task.id)
-                        setConfirmingDeleteId(null)
-                      } else {
-                        setConfirmingDeleteId(task.id)
-                      }
-                    }}
-                    onBlur={() => {
-                      if (confirmingDeleteId === task.id) setConfirmingDeleteId(null)
-                    }}
-                    disabled={task.status === 'running'}
-                    aria-label={`Excluir tarefa ${task.title}`}
-                  >
-                    <Trash2 />
-                    {confirmingDeleteId === task.id ? 'Confirmar exclusão' : 'Excluir tarefa'}
-                  </Button>
+                  </div>
                 </div>
 
                 {open ? (

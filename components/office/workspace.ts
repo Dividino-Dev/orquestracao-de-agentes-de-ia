@@ -11,6 +11,7 @@ const MAX_CONTEXT_CHARS = 18_000
 const MAX_FILE_CHARS = 5_000
 export const WORKSPACE_SPACES = ['Microservico', 'Frontend', 'BFF'] as const
 export type WorkspaceSpace = (typeof WORKSPACE_SPACES)[number]
+export const REQUIRED_WORKSPACE_SPACES = ['Microservico', 'Frontend'] as const satisfies readonly WorkspaceSpace[]
 
 type WorkspaceHandles = Record<WorkspaceSpace, FileSystemDirectoryHandle | null>
 type WorkspacePermissions = Record<WorkspaceSpace, PermissionState | 'unsupported'>
@@ -97,7 +98,7 @@ export type WorkspaceProposal = {
 }
 
 export type WorkspaceSnapshot = {
-  directoryNames: Record<WorkspaceSpace, string>
+  directoryNames: Partial<Record<WorkspaceSpace, string>>
   context: string
   includedFiles: number
   omittedFiles: number
@@ -308,11 +309,15 @@ function filePriority(path: string): number {
 }
 
 export async function readWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
-  const directoryNames = {} as Record<WorkspaceSpace, string>
+  const directoryNames: Partial<Record<WorkspaceSpace, string>> = {}
   const files: Array<{ space: WorkspaceSpace; path: string; handle: FileSystemFileHandle }> = []
-  for (const space of WORKSPACE_SPACES) {
+  const configuredSpaces = WORKSPACE_SPACES.filter((space) => state.handles[space])
+  for (const space of REQUIRED_WORKSPACE_SPACES) {
+    if (!state.handles[space]) throw new Error(`Selecione o diretório de ${space} antes de iniciar uma tarefa.`)
+  }
+  for (const space of configuredSpaces) {
     const handle = state.handles[space]
-    if (!handle) throw new Error(`Selecione o diretório de ${space} antes de iniciar uma tarefa.`)
+    if (!handle) continue
     const permission = await permissionFor(handle)
     if (permission !== 'granted') {
       setState({ permissions: { ...state.permissions, [space]: permission } })
@@ -340,15 +345,16 @@ export async function readWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
   const treeOmitted = files.length - tree.length
   if (treeOmitted > 0) tree.push(`[… ${treeOmitted} caminhos omitidos …]`)
 
-  let context = `Diretórios selecionados:\n${WORKSPACE_SPACES.map(
-    (space) => `- ${space}: ${directoryNames[space]}`,
-  ).join('\n')}\nArquivos de texto encontrados (${files.length}):\n${tree.join('\n')}`
+  const directoriesContext = WORKSPACE_SPACES.map((space) =>
+    directoryNames[space] ? `- ${space}: ${directoryNames[space]}` : `- ${space}: não configurado (indisponível)`,
+  ).join('\n')
+  let context = `Diretórios:\n${directoriesContext}\nArquivos de texto encontrados (${files.length}):\n${tree.join('\n')}`
   let includedFiles = 0
   let remaining = MAX_CONTEXT_CHARS - context.length
 
-  for (let spaceIndex = 0; spaceIndex < WORKSPACE_SPACES.length; spaceIndex += 1) {
-    const space = WORKSPACE_SPACES[spaceIndex]
-    const spaceBudget = Math.floor(remaining / (WORKSPACE_SPACES.length - spaceIndex))
+  for (let spaceIndex = 0; spaceIndex < configuredSpaces.length; spaceIndex += 1) {
+    const space = configuredSpaces[spaceIndex]
+    const spaceBudget = Math.floor(remaining / (configuredSpaces.length - spaceIndex))
     const spaceStart = remaining
     for (const file of files.filter((item) => item.space === space)) {
       const spaceRemaining = spaceBudget - (spaceStart - remaining)

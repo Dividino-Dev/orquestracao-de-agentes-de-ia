@@ -9,8 +9,8 @@ import { HirePanel } from './hire-panel'
 import type { AgentPreset } from './presets'
 import { SiteHeader } from './site-header'
 import { addAgent, moveAgent, moveAgentTo, useOffice } from './store'
-import { TasksPanel } from './tasks-panel'
-import { initializeWorkspace, useWorkspace, WORKSPACE_SPACES } from './workspace'
+import { TaskBoardPanel, TaskHistoryPanel } from './tasks-panel'
+import { initializeWorkspace, useWorkspace, REQUIRED_WORKSPACE_SPACES } from './workspace'
 
 export function OfficeApp() {
   const office = useOffice()
@@ -77,7 +77,7 @@ export function OfficeApp() {
   }
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-[1240px] flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8">
+    <div className="mx-auto flex min-h-dvh w-full max-w-[1340px] flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8">
       <SiteHeader connection={connection} onOpenConnection={openConnection} />
 
       {!hydrated ? (
@@ -118,19 +118,19 @@ export function OfficeApp() {
             className={`grid grid-cols-1 gap-4 lg:items-start ${
               layout === 'wide-pipeline'
                 ? 'lg:grid-cols-2'
-                : 'lg:grid-cols-[260px_minmax(0,1fr)_minmax(0,1fr)]'
+                : 'lg:grid-cols-[220px_repeat(3,minmax(0,1fr))]'
             }`}
           >
             <div
               className={`min-w-0 ${
-                layout === 'wide-pipeline' ? 'order-2 lg:col-start-1 lg:row-start-2' : ''
+                layout === 'wide-pipeline' ? 'order-1 lg:col-span-2 lg:col-start-1 lg:row-start-1' : ''
               }`}
             >
               <HirePanel connection={connection} onHire={handleHire} onOpenConnection={openConnection} />
             </div>
             <div
               className={`min-w-0 ${
-                layout === 'wide-pipeline' ? 'order-1 lg:col-span-2 lg:col-start-1 lg:row-start-1' : ''
+                layout === 'wide-pipeline' ? 'order-2 lg:col-span-2 lg:col-start-1 lg:row-start-2' : ''
               }`}
             >
               <FloorPanel
@@ -144,17 +144,29 @@ export function OfficeApp() {
             </div>
             <div
               className={`min-w-0 ${
-                layout === 'wide-pipeline' ? 'order-3 lg:col-start-2 lg:row-start-2' : ''
+                layout === 'wide-pipeline' ? 'order-4 lg:col-start-2 lg:row-start-3' : ''
               }`}
             >
-              <TasksPanel
+              <TaskHistoryPanel
+                tasks={office.tasks}
+                selectedId={selectedTaskId}
+                onSelect={setSelectedTaskId}
+              />
+            </div>
+            <div
+              className={`min-w-0 ${
+                layout === 'wide-pipeline' ? 'order-3 lg:col-start-1 lg:row-start-3' : ''
+              }`}
+            >
+              <TaskBoardPanel
                 tasks={office.tasks}
                 agentsCount={office.agents.length}
                 connection={connection}
-                workspaceReady={WORKSPACE_SPACES.every(
-                  (space) => !!workspace.handles[space] && workspace.permissions[space] === 'granted',
-                )}
-                selectedId={selectedTaskId}
+                workspaceReady={
+                  REQUIRED_WORKSPACE_SPACES.every(
+                    (space) => !!workspace.handles[space] && workspace.permissions[space] === 'granted',
+                  ) && (!workspace.handles.BFF || workspace.permissions.BFF === 'granted')
+                }
                 onSelect={setSelectedTaskId}
                 onOpenConnection={openConnection}
               />

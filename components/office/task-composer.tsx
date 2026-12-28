@@ -32,7 +32,7 @@ export function TaskComposer({
 
   let blocked: string | null = null
   if (!connected) blocked = 'Conecte o GitHub Copilot para os agentes poderem trabalhar.'
-  else if (!workspaceReady) blocked = 'Escolha e autorize um diretório para Microservico, Frontend e BFF antes de iniciar.'
+  else if (!workspaceReady) blocked = 'Escolha e autorize os diretórios de Microservico e Frontend. BFF é opcional.'
   else if (agentsCount === 0) blocked = 'Contrate ao menos um agente no andar para montar a fila.'
   else if (busy) blocked = 'Uma tarefa já está em execução. Espere terminar ou cancele antes de começar outra.'
 
