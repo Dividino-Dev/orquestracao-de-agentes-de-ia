@@ -1,0 +1,292 @@
+import { useSyncExternalStore } from 'react'
+
+import type { CopilotConnection, ModelInfo } from '@/lib/copilot/protocol'
+
+import type { Agent, OfficeState, Step, Task } from './types'
+
+const STORAGE_KEY = 'escritorio-agentes:v2'
+const EMPTY: OfficeState = { version: 2, connection: null, agents: [], tasks: [] }
+
+let state: OfficeState | null = null
+const listeners = new Set<() => void>()
+let persistTimer: ReturnType<typeof setTimeout> | null = null
+
+function isBrowser() {
+  return typeof window !== 'undefined'
+}
+
+function uid(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function sanitize(raw: unknown): OfficeState {
+  if (!raw || typeof raw !== 'object') return EMPTY
+  const data = raw as Partial<OfficeState>
+  if (data.version !== 2 || !Array.isArray(data.agents) || !Array.isArray(data.tasks)) return EMPTY
+
+  const connection =
+    data.connection && typeof data.connection.token === 'string' && typeof data.connection.login === 'string'
+      ? data.connection
+      : null
+
+  const agents: Agent[] = data.agents
+    .filter((a): a is Agent => Boolean(a) && typeof a.id === 'string' && typeof a.name === 'string')
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      role: typeof a.role === 'string' ? a.role : '',
+      instructions: typeof a.instructions === 'string' ? a.instructions : '',
+      model: typeof a.model === 'string' ? a.model : '',
+      approval: a.approval === true,
+      createdAt: typeof a.createdAt === 'number' ? a.createdAt : Date.now(),
+    }))
+
+  // Uma execução interrompida pelo fechamento da aba não pode ficar "trabalhando" para sempre.
+  const tasks: Task[] = data.tasks
+    .filter((t): t is Task => Boolean(t) && typeof t.id === 'string' && Array.isArray(t.steps))
+    .map((t) => {
+      const interrupted = t.status === 'running'
+      return {
+        ...t,
+        status: interrupted ? 'cancelled' : t.status,
+        steps: t.steps.map((s) =>
+          s.status === 'working' ? { ...s, status: 'pending' as const, output: '', startedAt: null } : s,
+        ),
+      }
+    })
+
+  return { version: 2, connection, agents, tasks }
+}
+
+function load(): OfficeState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (!raw) return EMPTY
+    return sanitize(JSON.parse(raw))
+  } catch {
+    return EMPTY
+  }
+}
+
+function persistNow() {
+  if (!isBrowser() || !state) return
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  } catch {
+    // armazenamento cheio ou bloqueado: o estado continua em memória
+  }
+}
+
+function schedulePersist() {
+  if (!isBrowser() || persistTimer) return
+  persistTimer = setTimeout(() => {
+    persistTimer = null
+    persistNow()
+  }, 150)
+}
+
+function emit() {
+  listeners.forEach((listener) => listener())
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+export function getOfficeSnapshot(): OfficeState {
+  if (!isBrowser()) return EMPTY
+  if (!state) state = load()
+  return state
+}
+
+function mutate(recipe: (current: OfficeState) => OfficeState) {
+  state = recipe(getOfficeSnapshot())
+  schedulePersist()
+  emit()
+}
+
+export function useOffice(): OfficeState {
+  return useSyncExternalStore(subscribe, getOfficeSnapshot, () => EMPTY)
+}
+
+if (isBrowser()) {
+  window.addEventListener('pagehide', persistNow)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistNow()
+  })
+}
+
+/* ---------------------------------- agentes --------------------------------- */
+
+export function addAgent(input: Omit<Agent, 'id' | 'createdAt'>): string {
+  const id = uid()
+  mutate((current) => ({
+    ...current,
+    agents: [...current.agents, { ...input, id, createdAt: Date.now() }],
+  }))
+  return id
+}
+
+export function updateAgent(id: string, patch: Partial<Omit<Agent, 'id'>>) {
+  mutate((current) => ({
+    ...current,
+    agents: current.agents.map((agent) => (agent.id === id ? { ...agent, ...patch } : agent)),
+  }))
+}
+
+export function removeAgent(id: string) {
+  mutate((current) => ({ ...current, agents: current.agents.filter((agent) => agent.id !== id) }))
+}
+
+export function moveAgent(id: string, offset: -1 | 1) {
+  mutate((current) => {
+    const from = current.agents.findIndex((agent) => agent.id === id)
+    const to = from + offset
+    if (from < 0 || to < 0 || to >= current.agents.length) return current
+    const agents = [...current.agents]
+    const [item] = agents.splice(from, 1)
+    agents.splice(to, 0, item)
+    return { ...current, agents }
+  })
+}
+
+export function moveAgentTo(id: string, targetId: string) {
+  mutate((current) => {
+    const from = current.agents.findIndex((agent) => agent.id === id)
+    const target = current.agents.findIndex((agent) => agent.id === targetId)
+    if (from < 0 || target < 0 || from === target) return current
+    const agents = [...current.agents]
+    const [item] = agents.splice(from, 1)
+    const insertAt = from < target ? target - 1 : target
+    agents.splice(insertAt, 0, item)
+    return { ...current, agents }
+  })
+}
+
+/* --------------------------------- conexão ---------------------------------- */
+
+export function saveConnection(connection: CopilotConnection) {
+  mutate((current) => {
+    // mantém o modelo escolhido pelos agentes se ele continuar disponível na conta
+    const available = new Set(connection.models.map((model) => model.id))
+    const fallback = connection.models[0]?.id ?? ''
+    return {
+      ...current,
+      connection,
+      agents: current.agents.map((agent) =>
+        agent.model && available.has(agent.model) ? agent : { ...agent, model: fallback },
+      ),
+    }
+  })
+}
+
+export function updateConnectionModels(models: ModelInfo[]) {
+  mutate((current) => {
+    if (!current.connection) return current
+    const available = new Set(models.map((model) => model.id))
+    const fallback = models[0]?.id ?? ''
+    return {
+      ...current,
+      connection: { ...current.connection, models },
+      agents: current.agents.map((agent) =>
+        agent.model && available.has(agent.model) ? agent : { ...agent, model: fallback },
+      ),
+    }
+  })
+}
+
+export function disconnect() {
+  mutate((current) => ({ ...current, connection: null }))
+}
+
+/* --------------------------------- tarefas ---------------------------------- */
+
+export function createTask(input: { title: string; brief: string }): string | null {
+  const current = getOfficeSnapshot()
+  if (current.agents.length === 0) return null
+  const title = input.title.trim().slice(0, 160)
+  const brief = input.brief.trim().slice(0, 20_000)
+  if (!title || !brief) return null
+
+  const id = uid()
+  const now = Date.now()
+  const steps: Step[] = current.agents.map((agent) => ({
+    id: uid(),
+    agentId: agent.id,
+    agentName: agent.name,
+    agentRole: agent.role,
+    instructions: agent.instructions,
+    model: agent.model,
+    approval: agent.approval,
+    status: 'pending',
+    output: '',
+    error: null,
+    note: '',
+    startedAt: null,
+    finishedAt: null,
+  }))
+
+  const task: Task = { id, title, brief, status: 'queued', steps, createdAt: now, updatedAt: now }
+  mutate((prev) => ({ ...prev, tasks: [task, ...prev.tasks].slice(0, 40) }))
+  return id
+}
+
+export function patchTask(taskId: string, recipe: (task: Task) => Task) {
+  mutate((current) => ({
+    ...current,
+    tasks: current.tasks.map((task) =>
+      task.id === taskId ? { ...recipe(task), updatedAt: Date.now() } : task,
+    ),
+  }))
+}
+
+export function patchStep(taskId: string, stepId: string, patch: Partial<Step>) {
+  patchTask(taskId, (task) => ({
+    ...task,
+    steps: task.steps.map((step) => (step.id === stepId ? { ...step, ...patch } : step)),
+  }))
+}
+
+export function appendOutput(taskId: string, stepId: string, text: string) {
+  patchTask(taskId, (task) => ({
+    ...task,
+    steps: task.steps.map((step) => (step.id === stepId ? { ...step, output: step.output + text } : step)),
+  }))
+}
+
+export function setTaskNote(taskId: string, stepId: string, note: string) {
+  patchStep(taskId, stepId, { note })
+}
+
+export function resetFromStep(taskId: string, stepId: string) {
+  const agentModels = new Map(getOfficeSnapshot().agents.map((agent) => [agent.id, agent.model]))
+  patchTask(taskId, (task) => {
+    const from = task.steps.findIndex((step) => step.id === stepId)
+    if (from < 0) return task
+    return {
+      ...task,
+      status: 'queued',
+      steps: task.steps.map((step, index) =>
+        index >= from
+          ? {
+              ...step,
+              model: agentModels.get(step.agentId) ?? step.model,
+              status: 'pending',
+              output: '',
+              error: null,
+              startedAt: null,
+              finishedAt: null,
+            }
+          : step,
+      ),
+    }
+  })
+}
+
+export function removeTask(taskId: string) {
+  mutate((current) => ({ ...current, tasks: current.tasks.filter((task) => task.id !== taskId) }))
+}
