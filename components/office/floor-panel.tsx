@@ -1,6 +1,16 @@
 'use client'
 
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Eye,
+  Loader2,
+  X,
+} from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -9,8 +19,10 @@ import { cn } from '@/lib/utils'
 import { stepIndex } from './format'
 import { Panel, PanelHeader } from './panel'
 import type { Agent } from './types'
+import { useWorkspace } from './workspace'
+import { WorkspaceDirectorySelector } from './workspace-directory-selector'
 
-export type DeskStatus = 'working' | 'review'
+export type DeskStatus = 'working' | 'review' | 'passed' | 'failed' | 'pending'
 
 type FloorPanelProps = {
   agents: Agent[]
@@ -18,9 +30,19 @@ type FloorPanelProps = {
   onMove: (id: string, offset: -1 | 1) => void
   onReorder: (id: string, targetId: string) => void
   onEdit: (id: string) => void
+  orientation?: 'vertical' | 'horizontal'
 }
 
-export function FloorPanel({ agents, deskStatus, onMove, onReorder, onEdit }: FloorPanelProps) {
+export function FloorPanel({
+  agents,
+  deskStatus,
+  onMove,
+  onReorder,
+  onEdit,
+  orientation = 'vertical',
+}: FloorPanelProps) {
+  const horizontal = orientation === 'horizontal'
+  const workspace = useWorkspace()
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
 
@@ -30,13 +52,23 @@ export function FloorPanel({ agents, deskStatus, onMove, onReorder, onEdit }: Fl
         titleId="floor-title"
         eyebrow="Andar 01"
         title="Ordem do fluxo"
-        hint="O trabalho anda da esquerda para a direita. Arraste uma cadeira ou use as setas para mudar a ordem."
+        hint={
+          horizontal
+            ? 'O trabalho percorre as etapas da esquerda para a direita. Arraste uma etapa ou use as setas para mudar a ordem. Os diretórios são escolhidos nos cards Dev backend e Dev frontend.'
+            : 'Cada etapa entrega o resultado à próxima. Arraste uma etapa ou use as setas para mudar a ordem. Os diretórios são escolhidos nos cards Dev backend e Dev frontend.'
+        }
         aside={
           <span className="font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
             {agents.length === 1 ? '1 cadeira' : `${agents.length} cadeiras`}
           </span>
         }
       />
+
+      {workspace.error ? (
+        <p role="alert" className="mx-5 mt-3 text-[12px] leading-relaxed text-destructive">
+          {workspace.error}
+        </p>
+      ) : null}
 
       {agents.length === 0 ? (
         <div className="px-5 pb-5 pt-3">
@@ -49,9 +81,8 @@ export function FloorPanel({ agents, deskStatus, onMove, onReorder, onEdit }: Fl
           </div>
         </div>
       ) : (
-        <div className="relative px-4 pb-4 pt-1 sm:px-5">
-          <div aria-hidden className="pointer-events-none absolute inset-x-4 top-[16px] h-px bg-border-strong sm:inset-x-5" />
-          <ol className="scroll-slim relative flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 pt-7">
+        <div className="px-4 pb-5 pt-3 sm:px-5">
+          <ol className={cn('flex flex-col', horizontal && 'xl:gap-4 xl:flex-row xl:items-stretch')}>
             {agents.map((agent, index) => {
               const status = deskStatus[agent.id]
               const isDragging = draggingId === agent.id
@@ -82,30 +113,64 @@ export function FloorPanel({ agents, deskStatus, onMove, onReorder, onEdit }: Fl
                     setOverId(null)
                   }}
                   className={cn(
-                    'relative w-[228px] shrink-0 snap-start sm:w-[240px]',
+                    'relative min-w-0 pb-7 pl-10 last:pb-0',
+                    horizontal && 'xl:flex-1 xl:pb-0 xl:pl-0',
                     isDragging && 'opacity-40',
                   )}
                 >
+                  {index < agents.length - 1 ? (
+                    <>
+                      <span
+                        aria-hidden
+                        className={cn(
+                          'absolute bottom-0 left-[11px] top-8 w-px bg-border-strong',
+                          horizontal && 'xl:hidden',
+                        )}
+                      />
+                      <ArrowDown
+                        aria-hidden
+                        className={cn(
+                          'absolute bottom-0 left-[4px] size-4 text-muted-foreground',
+                          horizontal && 'xl:hidden',
+                        )}
+                      />
+                      {horizontal ? (
+                        <>
+                          <span
+                            aria-hidden
+                            className="absolute -right-4 top-1/2 hidden h-px w-4 bg-border-strong xl:block"
+                          />
+                          <ArrowRight
+                            aria-hidden
+                            className="absolute -right-4 top-1/2 z-10 hidden size-4 -translate-y-1/2 text-muted-foreground xl:block"
+                          />
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}
                   <span
                     aria-hidden
-                    className="pointer-events-none absolute -top-[21px] left-3 flex h-3 items-center gap-2 font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground"
+                    className={cn(
+                      'absolute left-0 top-3 grid size-6 place-items-center rounded-full border font-mono text-[10px] font-semibold transition-colors',
+                      horizontal && 'xl:left-2 xl:top-2',
+                      status === 'working'
+                        ? 'border-brand bg-brand text-brand-foreground'
+                        : status === 'review'
+                          ? 'border-warning-foreground/40 bg-warning text-warning-foreground'
+                          : status === 'passed'
+                            ? 'border-success bg-success text-white'
+                            : status === 'failed'
+                              ? 'border-destructive bg-destructive text-white'
+                              : 'border-border-strong bg-card text-muted-foreground',
+                    )}
                   >
-                    <span
-                      className={cn(
-                        'size-2 rounded-full border transition-colors',
-                        status === 'working'
-                          ? 'border-brand bg-brand'
-                          : status === 'review'
-                            ? 'border-warning-foreground/40 bg-warning'
-                            : 'border-border-strong bg-card',
-                      )}
-                    />
                     {stepIndex(index)}
                   </span>
 
                   <article
                     className={cn(
-                      'flex h-full cursor-grab flex-col rounded-lg border bg-card p-3 transition-colors active:cursor-grabbing',
+                      'flex min-h-[112px] h-full cursor-grab flex-col rounded-xl border bg-card p-3 transition-colors active:cursor-grabbing',
+                      horizontal && 'xl:min-h-[164px] xl:px-2 xl:pt-9',
                       status === 'working'
                         ? 'desk-live border-brand'
                         : status === 'review'
@@ -119,15 +184,38 @@ export function FloorPanel({ agents, deskStatus, onMove, onReorder, onEdit }: Fl
                         <p className="truncate text-sm font-semibold tracking-tight text-foreground">{agent.name}</p>
                         <p className="truncate text-[13px] text-muted-foreground">{agent.role || 'sem cargo'}</p>
                       </div>
-                      {status === 'working' ? (
-                        <span className="eyebrow shrink-0 pt-0.5 text-brand">trabalhando</span>
-                      ) : null}
-                      {status === 'review' ? (
-                        <span className="eyebrow shrink-0 pt-0.5 text-warning-foreground">revisão</span>
-                      ) : null}
+                      <span
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium',
+                          status === 'passed'
+                            ? 'border-success/30 bg-success-soft text-success'
+                            : status === 'failed'
+                              ? 'border-destructive/30 bg-destructive/5 text-destructive'
+                              : status === 'working'
+                                ? 'border-brand/30 bg-brand-soft text-brand'
+                                : status === 'review'
+                                  ? 'border-warning/60 bg-warning-soft text-warning-foreground'
+                                  : 'border-border bg-secondary text-muted-foreground',
+                        )}
+                      >
+                        {status === 'passed' ? <Check aria-hidden className="size-3" /> : null}
+                        {status === 'failed' ? <X aria-hidden className="size-3" /> : null}
+                        {status === 'working' ? <Loader2 aria-hidden className="size-3 animate-spin" /> : null}
+                        {status === 'review' ? <Eye aria-hidden className="size-3" /> : null}
+                        {status === 'pending' ? <Circle aria-hidden className="size-2" /> : null}
+                        {status === 'passed'
+                          ? 'Passou'
+                          : status === 'failed'
+                            ? 'Não passou'
+                            : status === 'working'
+                              ? 'Em andamento'
+                              : status === 'review'
+                                ? 'Em revisão'
+                                : 'Pendente'}
+                      </span>
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <span className="max-w-full truncate rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                         {agent.model || 'sem modelo'}
                       </span>
@@ -138,7 +226,15 @@ export function FloorPanel({ agents, deskStatus, onMove, onReorder, onEdit }: Fl
                       ) : null}
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2">
+                    {agent.workspaceSpaces.length > 0 ? (
+                      <div className="mt-2 flex flex-col gap-1.5 border-t border-border pt-2">
+                        {agent.workspaceSpaces.map((space) => (
+                          <WorkspaceDirectorySelector key={space} space={space} />
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-1.5">
                       <button
                         type="button"
                         onClick={() => onEdit(agent.id)}

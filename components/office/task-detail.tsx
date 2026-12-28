@@ -213,6 +213,7 @@ function StepItem({ taskId, step, index, isLast, busy }: StepItemProps) {
                 <details key={change.path} className="rounded-md border border-warning/60 bg-card">
                   <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-2 text-[12.5px] font-mono text-foreground">
                     <FileCode2 className="size-3.5 shrink-0 text-brand" />
+                    <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-sans">{change.space}</span>
                     <span className="break-all">{change.path}</span>
                   </summary>
                   <pre className="scroll-slim max-h-80 overflow-auto border-t border-border px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground">

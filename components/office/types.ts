@@ -1,4 +1,5 @@
 import type { CopilotConnection, ModelInfo } from '@/lib/copilot/protocol'
+import type { WorkspaceSpace } from './workspace'
 
 export type { CopilotConnection, ModelInfo }
 
@@ -9,6 +10,7 @@ export type Agent = {
   instructions: string
   model: string
   approval: boolean
+  workspaceSpaces: WorkspaceSpace[]
   createdAt: number
 }
 

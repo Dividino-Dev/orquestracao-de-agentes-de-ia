@@ -4,11 +4,16 @@ import { useSyncExternalStore } from 'react'
 
 const DATABASE_NAME = 'agent-office-workspace'
 const STORE_NAME = 'handles'
-const HANDLE_KEY = 'selected-directory'
+const HANDLE_KEY_PREFIX = 'directory:'
 const MAX_TREE_ENTRIES = 300
 const MAX_DIRECTORY_DEPTH = 12
 const MAX_CONTEXT_CHARS = 18_000
 const MAX_FILE_CHARS = 5_000
+export const WORKSPACE_SPACES = ['Microservico', 'Frontend', 'BFF'] as const
+export type WorkspaceSpace = (typeof WORKSPACE_SPACES)[number]
+
+type WorkspaceHandles = Record<WorkspaceSpace, FileSystemDirectoryHandle | null>
+type WorkspacePermissions = Record<WorkspaceSpace, PermissionState | 'unsupported'>
 
 const IGNORED_DIRECTORIES = new Set([
   '.git',
@@ -79,15 +84,12 @@ type DirectoryPickerWindow = Window & {
 
 type WorkspaceState = {
   loaded: boolean
-  handle: FileSystemDirectoryHandle | null
-  permission: PermissionState | 'unsupported'
+  handles: WorkspaceHandles
+  permissions: WorkspacePermissions
   error: string | null
 }
 
-export type WorkspaceChange = {
-  path: string
-  content: string
-}
+export type WorkspaceChange = { space: WorkspaceSpace; path: string; content: string }
 
 export type WorkspaceProposal = {
   summary: string
@@ -95,7 +97,7 @@ export type WorkspaceProposal = {
 }
 
 export type WorkspaceSnapshot = {
-  directoryName: string
+  directoryNames: Record<WorkspaceSpace, string>
   context: string
   includedFiles: number
   omittedFiles: number
@@ -103,8 +105,8 @@ export type WorkspaceSnapshot = {
 
 const SERVER_STATE: WorkspaceState = {
   loaded: false,
-  handle: null,
-  permission: 'unsupported',
+  handles: { Microservico: null, Frontend: null, BFF: null },
+  permissions: { Microservico: 'unsupported', Frontend: 'unsupported', BFF: 'unsupported' },
   error: null,
 }
 
@@ -155,23 +157,27 @@ function openDatabase(): Promise<IDBDatabase> {
   return databasePromise
 }
 
-async function storeHandle(handle: FileSystemDirectoryHandle | null): Promise<void> {
+async function storeHandle(space: WorkspaceSpace, handle: FileSystemDirectoryHandle | null): Promise<void> {
   const database = await openDatabase()
   await new Promise<void>((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, 'readwrite')
     const store = transaction.objectStore(STORE_NAME)
-    if (handle) store.put(handle, HANDLE_KEY)
-    else store.delete(HANDLE_KEY)
+    const key = `${HANDLE_KEY_PREFIX}${space}`
+    if (handle) store.put(handle, key)
+    else store.delete(key)
     transaction.oncomplete = () => resolve()
     transaction.onerror = () => reject(transaction.error ?? new Error('Não foi possível salvar o diretório escolhido.'))
     transaction.onabort = () => reject(transaction.error ?? new Error('O salvamento do diretório foi cancelado.'))
   })
 }
 
-async function loadHandle(): Promise<FileSystemDirectoryHandle | null> {
+async function loadHandle(space: WorkspaceSpace): Promise<FileSystemDirectoryHandle | null> {
   const database = await openDatabase()
   return new Promise((resolve, reject) => {
-    const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(HANDLE_KEY)
+    const request = database
+      .transaction(STORE_NAME, 'readonly')
+      .objectStore(STORE_NAME)
+      .get(`${HANDLE_KEY_PREFIX}${space}`)
     request.onsuccess = () => resolve((request.result as FileSystemDirectoryHandle | undefined) ?? null)
     request.onerror = () => reject(request.error ?? new Error('Não foi possível recuperar o diretório salvo.'))
   })
@@ -185,25 +191,30 @@ async function permissionFor(handle: FileSystemDirectoryHandle): Promise<Permiss
 
 export async function initializeWorkspace(): Promise<void> {
   try {
-    const handle = await loadHandle()
-    let permission: PermissionState | 'unsupported' = 'unsupported'
-    let error: string | null = null
-    if (handle) {
+    const handles = { ...SERVER_STATE.handles }
+    const permissions = { ...SERVER_STATE.permissions }
+    const errors: string[] = []
+    for (const space of WORKSPACE_SPACES) {
+      const handle = await loadHandle(space)
+      handles[space] = handle
+      if (!handle) continue
       try {
-        permission = await permissionFor(handle)
+        permissions[space] = await permissionFor(handle)
       } catch (reason) {
-        permission = 'prompt'
-        error = reason instanceof Error ? reason.message : 'Não foi possível verificar o acesso ao diretório.'
+        permissions[space] = 'prompt'
+        errors.push(
+          reason instanceof Error ? reason.message : `Não foi possível verificar o acesso a ${space}.`,
+        )
       }
     }
-    setState({ loaded: true, handle, permission, error })
+    setState({ loaded: true, handles, permissions, error: errors.length ? errors.join(' ') : null })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Não foi possível carregar o diretório salvo.'
     setState({ loaded: true, error: message })
   }
 }
 
-export async function chooseWorkspaceDirectory(): Promise<void> {
+export async function chooseWorkspaceDirectory(space: WorkspaceSpace): Promise<void> {
   const picker = (window as DirectoryPickerWindow).showDirectoryPicker
   if (!picker) {
     throw new Error('Este navegador não permite selecionar um diretório. Use uma versão atual do Chrome ou Edge.')
@@ -219,27 +230,43 @@ export async function chooseWorkspaceDirectory(): Promise<void> {
     throw new Error('O acesso de leitura e gravação ao diretório não foi concedido.')
   }
 
-  await storeHandle(handle)
-  setState({ loaded: true, handle, permission, error: null })
+  for (const otherSpace of WORKSPACE_SPACES) {
+    const otherHandle = state.handles[otherSpace]
+    if (otherSpace !== space && otherHandle && (await handle.isSameEntry(otherHandle))) {
+      throw new Error(`Esse diretório já está selecionado para ${otherSpace}. Escolha um diretório diferente.`)
+    }
+  }
+
+  await storeHandle(space, handle)
+  setState({
+    loaded: true,
+    handles: { ...state.handles, [space]: handle },
+    permissions: { ...state.permissions, [space]: permission },
+    error: null,
+  })
 }
 
-export async function requestWorkspaceAccess(): Promise<void> {
-  const handle = state.handle as PermissionAwareDirectoryHandle | null
-  if (!handle) throw new Error('Escolha um diretório de trabalho primeiro.')
+export async function requestWorkspaceAccess(space: WorkspaceSpace): Promise<void> {
+  const handle = state.handles[space] as PermissionAwareDirectoryHandle | null
+  if (!handle) throw new Error(`Escolha um diretório para ${space} primeiro.`)
   if (!handle.requestPermission) {
     throw new Error('Este navegador não permite solicitar novamente o acesso ao diretório.')
   }
   const permission = await handle.requestPermission({ mode: 'readwrite' })
   if (permission !== 'granted') {
-    setState({ permission })
-    throw new Error('O acesso ao diretório foi negado. Conceda a permissão para continuar.')
+    setState({ permissions: { ...state.permissions, [space]: permission } })
+    throw new Error(`O acesso ao diretório de ${space} foi negado. Conceda a permissão para continuar.`)
   }
-  setState({ permission, error: null })
+  setState({ permissions: { ...state.permissions, [space]: permission }, error: null })
 }
 
-export async function clearWorkspaceDirectory(): Promise<void> {
-  await storeHandle(null)
-  setState({ handle: null, permission: 'unsupported', error: null })
+export async function clearWorkspaceDirectory(space: WorkspaceSpace): Promise<void> {
+  await storeHandle(space, null)
+  setState({
+    handles: { ...state.handles, [space]: null },
+    permissions: { ...state.permissions, [space]: 'unsupported' },
+    error: null,
+  })
 }
 
 function isTextFile(path: string): boolean {
@@ -281,59 +308,87 @@ function filePriority(path: string): number {
 }
 
 export async function readWorkspaceSnapshot(): Promise<WorkspaceSnapshot> {
-  const handle = state.handle
-  if (!handle) throw new Error('Selecione um diretório antes de iniciar uma tarefa.')
-  const permission = await permissionFor(handle)
-  if (permission !== 'granted') {
-    setState({ permission })
-    throw new Error('O acesso ao diretório precisa ser autorizado novamente. Use “Reautorizar acesso”.')
+  const directoryNames = {} as Record<WorkspaceSpace, string>
+  const files: Array<{ space: WorkspaceSpace; path: string; handle: FileSystemFileHandle }> = []
+  for (const space of WORKSPACE_SPACES) {
+    const handle = state.handles[space]
+    if (!handle) throw new Error(`Selecione o diretório de ${space} antes de iniciar uma tarefa.`)
+    const permission = await permissionFor(handle)
+    if (permission !== 'granted') {
+      setState({ permissions: { ...state.permissions, [space]: permission } })
+      throw new Error(`O acesso ao diretório de ${space} precisa ser autorizado novamente. Use “Reautorizar acesso”.`)
+    }
+    directoryNames[space] = handle.name
+    files.push(...(await collectTextFiles(handle)).map((file) => ({ ...file, space })))
   }
 
-  const files = await collectTextFiles(handle)
-  files.sort((a, b) => filePriority(a.path) - filePriority(b.path) || a.path.localeCompare(b.path))
+  files.sort(
+    (a, b) =>
+      filePriority(a.path) - filePriority(b.path) ||
+      WORKSPACE_SPACES.indexOf(a.space) - WORKSPACE_SPACES.indexOf(b.space) ||
+      a.path.localeCompare(b.path),
+  )
   const treeLimit = 6_000
   const tree: string[] = []
   let treeChars = 0
   for (const file of files) {
-    if (treeChars + file.path.length + 1 > treeLimit) break
-    tree.push(file.path)
-    treeChars += file.path.length + 1
+    const path = `${file.space}/${file.path}`
+    if (treeChars + path.length + 1 > treeLimit) break
+    tree.push(path)
+    treeChars += path.length + 1
   }
   const treeOmitted = files.length - tree.length
   if (treeOmitted > 0) tree.push(`[… ${treeOmitted} caminhos omitidos …]`)
-  let context = `Diretório selecionado: ${handle.name}\nArquivos de texto encontrados (${files.length}):\n${tree.join('\n')}`
+
+  let context = `Diretórios selecionados:\n${WORKSPACE_SPACES.map(
+    (space) => `- ${space}: ${directoryNames[space]}`,
+  ).join('\n')}\nArquivos de texto encontrados (${files.length}):\n${tree.join('\n')}`
   let includedFiles = 0
   let remaining = MAX_CONTEXT_CHARS - context.length
 
-  for (const file of files) {
-    if (remaining <= 200) break
-    const source = await file.handle.getFile()
-    if (source.size > 200_000) continue
-    const content = await source.text()
-    if (content.includes('\u0000')) continue
-    const excerpt = content.length > MAX_FILE_CHARS ? `${content.slice(0, MAX_FILE_CHARS)}\n[… arquivo truncado …]` : content
-    const section = `\n\n--- ARQUIVO ${file.path} ---\n${excerpt}\n--- FIM DO ARQUIVO ---`
-    if (section.length > remaining) {
-      const available = Math.max(0, remaining - `\n\n--- ARQUIVO ${file.path} ---\n--- FIM DO ARQUIVO ---`.length)
-      if (available > 200) {
-        context += `\n\n--- ARQUIVO ${file.path} ---\n${excerpt.slice(0, available)}\n[… contexto truncado …]\n--- FIM DO ARQUIVO ---`
-        includedFiles += 1
+  for (let spaceIndex = 0; spaceIndex < WORKSPACE_SPACES.length; spaceIndex += 1) {
+    const space = WORKSPACE_SPACES[spaceIndex]
+    const spaceBudget = Math.floor(remaining / (WORKSPACE_SPACES.length - spaceIndex))
+    const spaceStart = remaining
+    for (const file of files.filter((item) => item.space === space)) {
+      const spaceRemaining = spaceBudget - (spaceStart - remaining)
+      if (spaceRemaining <= 200) break
+      const source = await file.handle.getFile()
+      if (source.size > 200_000) continue
+      const content = await source.text()
+      if (content.includes('\u0000')) continue
+      const path = `${file.space}/${file.path}`
+      const excerpt =
+        content.length > MAX_FILE_CHARS ? `${content.slice(0, MAX_FILE_CHARS)}\n[… arquivo truncado …]` : content
+      const section = `\n\n--- ARQUIVO ${path} ---\n${excerpt}\n--- FIM DO ARQUIVO ---`
+      if (section.length > spaceRemaining) {
+        const available = Math.max(0, spaceRemaining - `\n\n--- ARQUIVO ${path} ---\n--- FIM DO ARQUIVO ---`.length)
+        if (available > 200) {
+          const section = `\n\n--- ARQUIVO ${path} ---\n${excerpt.slice(0, available)}\n[… contexto truncado …]\n--- FIM DO ARQUIVO ---`
+          context += section
+          remaining -= section.length
+          includedFiles += 1
+        }
+        break
       }
-      break
+      context += section
+      remaining -= section.length
+      includedFiles += 1
     }
-    context += section
-    remaining -= section.length
-    includedFiles += 1
   }
 
   context += `\n\nConteúdo enviado: ${includedFiles} de ${files.length} arquivos. Os outros caminhos aparecem na árvore, mas não tiveram o conteúdo incluído.`
 
   return {
-    directoryName: handle.name,
+    directoryNames,
     context,
     includedFiles,
     omittedFiles: Math.max(0, files.length - includedFiles),
   }
+}
+
+function isWorkspaceSpace(value: unknown): value is WorkspaceSpace {
+  return typeof value === 'string' && WORKSPACE_SPACES.some((space) => space === value)
 }
 
 function isSafeWorkspacePath(path: string): boolean {
@@ -374,21 +429,22 @@ export function parseWorkspaceProposal(output: string): WorkspaceProposal | null
   const seen = new Set<string>()
   const changes = value.changes.map((item) => {
     if (!item || typeof item !== 'object') throw new Error('A proposta contém um arquivo inválido.')
-    const change = item as { path?: unknown; content?: unknown }
+    const change = item as { space?: unknown; path?: unknown; content?: unknown }
     if (
+      !isWorkspaceSpace(change.space) ||
       typeof change.path !== 'string' ||
       !isSafeWorkspacePath(change.path) ||
       typeof change.content !== 'string' ||
       change.content.length > 100_000
     ) {
-      throw new Error('A proposta contém um caminho ou conteúdo inválido.')
+      throw new Error('A proposta contém uma área, caminho ou conteúdo inválido.')
     }
-    const normalizedPath = change.path.toLowerCase()
+    const normalizedPath = `${change.space}:${change.path}`.toLowerCase()
     if (seen.has(normalizedPath)) throw new Error(`O arquivo "${change.path}" aparece mais de uma vez na proposta.`)
     seen.add(normalizedPath)
     totalChars += change.content.length
     if (totalChars > 300_000) throw new Error('A proposta excede o limite total de conteúdo.')
-    return { path: change.path, content: change.content }
+    return { space: change.space, path: change.path, content: change.content }
   })
 
   return {
@@ -402,16 +458,24 @@ export function visibleAgentOutput(output: string): string {
 }
 
 export async function applyWorkspaceChanges(changes: WorkspaceChange[]): Promise<void> {
-  const root = state.handle
-  if (!root) throw new Error('O diretório de trabalho não está selecionado.')
-  if ((await permissionFor(root)) !== 'granted') {
-    throw new Error('O acesso de gravação ao diretório expirou. Reautorize o acesso e tente novamente.')
+  const roots = new Map<WorkspaceSpace, FileSystemDirectoryHandle>()
+  for (const change of changes) {
+    if (!isWorkspaceSpace(change.space) || !isSafeWorkspacePath(change.path)) {
+      throw new Error(`A área ou o caminho "${change.path}" não é permitido.`)
+    }
+    const root = state.handles[change.space]
+    if (!root) throw new Error(`Selecione o diretório de ${change.space} antes de aplicar as alterações.`)
+    const permission = await permissionFor(root)
+    if (permission !== 'granted') {
+      setState({ permissions: { ...state.permissions, [change.space]: permission } })
+      throw new Error(`O acesso de gravação ao diretório de ${change.space} expirou. Reautorize o acesso e tente novamente.`)
+    }
+    roots.set(change.space, root)
   }
 
   for (const change of changes) {
-    if (!isSafeWorkspacePath(change.path)) {
-      throw new Error(`O caminho "${change.path}" não é permitido.`)
-    }
+    const root = roots.get(change.space)
+    if (!root) throw new Error(`O diretório de ${change.space} não está disponível.`)
     const segments = change.path.split('/')
     const fileName = segments.pop()
     if (!fileName) throw new Error(`O caminho "${change.path}" não identifica um arquivo.`)

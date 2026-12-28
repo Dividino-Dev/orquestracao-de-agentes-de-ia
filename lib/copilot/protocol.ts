@@ -12,6 +12,19 @@ export type ModelInfo = {
   preview: boolean
 }
 
+export type CopilotQuota = {
+  percentRemaining: number
+  remaining: number | null
+  entitlement: number | null
+  resetAt: string | null
+}
+
+export type CopilotQuotaFields = {
+  copilot_plan: string | null
+  quota_reset_date: string | null
+  quota_snapshots: Record<string, Record<string, string | number | boolean | null>> | null
+}
+
 export type ChatMessage = {
   role: 'system' | 'user' | 'assistant'
   content: string
@@ -38,6 +51,7 @@ export type CopilotConnection = {
   plan: string
   apiBase: string
   models: ModelInfo[]
+  quota?: CopilotQuota | null
   connectedAt: number
 }
 

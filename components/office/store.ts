@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
 
-import type { CopilotConnection, ModelInfo } from '@/lib/copilot/protocol'
+import type { CopilotConnection, CopilotQuota, ModelInfo } from '@/lib/copilot/protocol'
 
+import { WORKSPACE_SPACES, type WorkspaceSpace } from './workspace'
 import type { Agent, OfficeState, Step, Task } from './types'
 
 const STORAGE_KEY = 'escritorio-agentes:v2'
@@ -32,15 +33,31 @@ function sanitize(raw: unknown): OfficeState {
 
   const agents: Agent[] = data.agents
     .filter((a): a is Agent => Boolean(a) && typeof a.id === 'string' && typeof a.name === 'string')
-    .map((a) => ({
-      id: a.id,
-      name: a.name,
-      role: typeof a.role === 'string' ? a.role : '',
-      instructions: typeof a.instructions === 'string' ? a.instructions : '',
-      model: typeof a.model === 'string' ? a.model : '',
-      approval: a.approval === true,
-      createdAt: typeof a.createdAt === 'number' ? a.createdAt : Date.now(),
-    }))
+    .map((a) => {
+      const role = typeof a.role === 'string' ? a.role : ''
+      const savedSpaces = (a as Agent & { workspaceSpaces?: unknown }).workspaceSpaces
+      const inferredSpaces: WorkspaceSpace[] = /backend/i.test(role)
+        ? ['Microservico', 'BFF']
+        : /frontend/i.test(role)
+          ? ['Frontend']
+          : []
+      const workspaceSpaces = Array.isArray(savedSpaces)
+        ? savedSpaces.filter((space): space is WorkspaceSpace =>
+            WORKSPACE_SPACES.some((validSpace) => validSpace === space),
+          )
+        : inferredSpaces
+
+      return {
+        id: a.id,
+        name: a.name,
+        role,
+        instructions: typeof a.instructions === 'string' ? a.instructions : '',
+        model: typeof a.model === 'string' ? a.model : '',
+        approval: a.approval === true,
+        workspaceSpaces,
+        createdAt: typeof a.createdAt === 'number' ? a.createdAt : Date.now(),
+      }
+    })
 
   // Uma execução interrompida pelo fechamento da aba não pode ficar "trabalhando" para sempre.
   const tasks: Task[] = data.tasks
@@ -196,6 +213,13 @@ export function updateConnectionModels(models: ModelInfo[]) {
         agent.model && available.has(agent.model) ? agent : { ...agent, model: fallback },
       ),
     }
+  })
+}
+
+export function updateCopilotQuota(quota: CopilotQuota | null) {
+  mutate((current) => {
+    if (!current.connection) return current
+    return { ...current, connection: { ...current.connection, quota } }
   })
 }
 

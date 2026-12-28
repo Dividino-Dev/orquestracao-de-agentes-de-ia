@@ -4,6 +4,8 @@ import {
   COPILOT_CLIENT_ID,
   COPILOT_SCOPES,
   VERIFICATION_URI,
+  type CopilotQuota,
+  type CopilotQuotaFields,
   type DeviceStart,
   type ModelInfo,
 } from './protocol'
@@ -155,6 +157,72 @@ async function githubGet(githubToken: string, path: string): Promise<GithubLooku
   const raw = (await res.json().catch(() => null)) as unknown
   const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
   return { ok: res.ok, status: res.status, data }
+}
+
+export async function getCopilotQuota(
+  githubToken: string,
+): Promise<{ quota: CopilotQuota | null; fields: CopilotQuotaFields }> {
+  const result = await githubGet(githubToken, '/copilot_internal/user')
+  if (!result.ok) {
+    if (result.status === 401 || result.status === 403) {
+      throw new CopilotError('quota_forbidden', result.status, 'O GitHub não permitiu consultar a cota do Copilot.')
+    }
+    throw new CopilotError('quota_unavailable', 502, 'Não foi possível consultar a cota do Copilot.')
+  }
+
+  const snapshots = result.data?.quota_snapshots
+  const fields: CopilotQuotaFields = {
+    copilot_plan: typeof result.data?.copilot_plan === 'string' ? result.data.copilot_plan : null,
+    quota_reset_date: typeof result.data?.quota_reset_date === 'string' ? result.data.quota_reset_date : null,
+    quota_snapshots: null,
+  }
+  if (snapshots && typeof snapshots === 'object' && !Array.isArray(snapshots)) {
+    fields.quota_snapshots = Object.fromEntries(
+      Object.entries(snapshots as Record<string, unknown>).flatMap(([name, rawSnapshot]) => {
+        if (!rawSnapshot || typeof rawSnapshot !== 'object' || Array.isArray(rawSnapshot)) return []
+        const safeFields = Object.fromEntries(
+          Object.entries(rawSnapshot as Record<string, unknown>).filter(
+            ([, value]) =>
+              value === null ||
+              typeof value === 'string' ||
+              typeof value === 'number' ||
+              typeof value === 'boolean',
+          ),
+        ) as Record<string, string | number | boolean | null>
+        return [[name, safeFields]]
+      }),
+    )
+  }
+  if (!snapshots || typeof snapshots !== 'object' || Array.isArray(snapshots)) {
+    return { quota: null, fields }
+  }
+  const quota = (snapshots as Record<string, unknown>).chat
+  if (!quota || typeof quota !== 'object' || Array.isArray(quota)) return { quota: null, fields }
+
+  const data = quota as Record<string, unknown>
+  const percentRemaining =
+    typeof data.percent_remaining === 'number' && Number.isFinite(data.percent_remaining)
+      ? data.percent_remaining
+      : null
+  if (percentRemaining === null) return { quota: null, fields }
+
+  const entitlement = typeof data.entitlement === 'number' && Number.isFinite(data.entitlement) ? data.entitlement : null
+  const remaining =
+    typeof data.remaining === 'number' && Number.isFinite(data.remaining)
+      ? data.remaining
+      : typeof data.quota_remaining === 'number' && Number.isFinite(data.quota_remaining)
+        ? data.quota_remaining
+        : null
+
+  return {
+    quota: {
+      percentRemaining,
+      remaining,
+      entitlement,
+      resetAt: fields.quota_reset_date,
+    },
+    fields,
+  }
 }
 
 export async function getViewer(githubToken: string): Promise<{

@@ -7,16 +7,16 @@ import { ConnectDialog } from './connect-dialog'
 import { FloorPanel, type DeskStatus } from './floor-panel'
 import { HirePanel } from './hire-panel'
 import type { AgentPreset } from './presets'
-import { RepositoryPanel } from './repository-panel'
 import { SiteHeader } from './site-header'
 import { addAgent, moveAgent, moveAgentTo, useOffice } from './store'
 import { TasksPanel } from './tasks-panel'
-import { initializeWorkspace, useWorkspace } from './workspace'
+import { initializeWorkspace, useWorkspace, WORKSPACE_SPACES } from './workspace'
 
 export function OfficeApp() {
   const office = useOffice()
   const workspace = useWorkspace()
   const [hydrated, setHydrated] = useState(false)
+  const [layout, setLayout] = useState<'columns' | 'wide-pipeline'>('columns')
   const [connectOpen, setConnectOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
@@ -27,18 +27,35 @@ export function OfficeApp() {
 
   const connection = office.connection
 
+  const pipelineTask =
+    office.tasks.find((task) => task.id === selectedTaskId) ??
+    office.tasks.find((task) => task.status === 'running' || task.status === 'awaiting_approval') ??
+    office.tasks[0]
+
   const deskStatus = useMemo(() => {
-    const map: Record<string, DeskStatus> = {}
-    const liveTask = office.tasks.find(
-      (task) => task.status === 'running' || task.status === 'awaiting_approval',
+    const map: Record<string, DeskStatus> = Object.fromEntries(
+      office.agents.map((agent) => [agent.id, 'pending']),
     )
-    if (!liveTask) return map
-    for (const step of liveTask.steps) {
-      if (step.status === 'working') map[step.agentId] = 'working'
-      else if (step.status === 'awaiting_approval') map[step.agentId] = 'review'
+    for (const step of pipelineTask?.steps ?? []) {
+      switch (step.status) {
+        case 'done':
+          map[step.agentId] = 'passed'
+          break
+        case 'failed':
+          map[step.agentId] = 'failed'
+          break
+        case 'working':
+          map[step.agentId] = 'working'
+          break
+        case 'awaiting_approval':
+          map[step.agentId] = 'review'
+          break
+        default:
+          map[step.agentId] = 'pending'
+      }
     }
     return map
-  }, [office.tasks])
+  }, [office.agents, pipelineTask])
 
   const editingAgent = editingId ? (office.agents.find((agent) => agent.id === editingId) ?? null) : null
 
@@ -49,6 +66,8 @@ export function OfficeApp() {
       instructions: preset.instructions,
       approval: preset.approval,
       model: connection?.models[0]?.id ?? '',
+      workspaceSpaces:
+        preset.key === 'backend' ? ['Microservico', 'BFF'] : preset.key === 'frontend' ? ['Frontend'] : [],
     })
     setEditingId(id)
   }
@@ -66,32 +85,82 @@ export function OfficeApp() {
           Abrindo o escritório…
         </div>
       ) : (
-        <main className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)] lg:items-start">
-          <div className="min-w-0">
-            <div className="flex flex-col gap-4">
-              <RepositoryPanel />
+        <>
+          <nav aria-label="Layout da página" className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-[12px] font-medium text-muted-foreground">Visualização:</span>
+            <button
+              type="button"
+              aria-pressed={layout === 'columns'}
+              onClick={() => setLayout('columns')}
+              className={`rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40 ${
+                layout === 'columns'
+                  ? 'border-brand bg-brand text-brand-foreground'
+                  : 'border-border bg-card text-foreground hover:bg-secondary'
+              }`}
+            >
+              Em Coluna
+            </button>
+            <button
+              type="button"
+              aria-pressed={layout === 'wide-pipeline'}
+              onClick={() => setLayout('wide-pipeline')}
+              className={`rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40 ${
+                layout === 'wide-pipeline'
+                  ? 'border-brand bg-brand text-brand-foreground'
+                  : 'border-border bg-card text-foreground hover:bg-secondary'
+              }`}
+            >
+              Em Linha
+            </button>
+          </nav>
+
+          <main
+            className={`grid grid-cols-1 gap-4 lg:items-start ${
+              layout === 'wide-pipeline'
+                ? 'lg:grid-cols-2'
+                : 'lg:grid-cols-[260px_minmax(0,1fr)_minmax(0,1fr)]'
+            }`}
+          >
+            <div
+              className={`min-w-0 ${
+                layout === 'wide-pipeline' ? 'order-2 lg:col-start-1 lg:row-start-2' : ''
+              }`}
+            >
               <HirePanel connection={connection} onHire={handleHire} onOpenConnection={openConnection} />
             </div>
-          </div>
-          <div className="flex min-w-0 flex-col gap-4">
-            <FloorPanel
-              agents={office.agents}
-              deskStatus={deskStatus}
-              onMove={moveAgent}
-              onReorder={moveAgentTo}
-              onEdit={setEditingId}
-            />
-            <TasksPanel
-              tasks={office.tasks}
-              agentsCount={office.agents.length}
-              connection={connection}
-              workspaceReady={!!workspace.handle && workspace.permission === 'granted'}
-              selectedId={selectedTaskId}
-              onSelect={setSelectedTaskId}
-              onOpenConnection={openConnection}
-            />
-          </div>
-        </main>
+            <div
+              className={`min-w-0 ${
+                layout === 'wide-pipeline' ? 'order-1 lg:col-span-2 lg:col-start-1 lg:row-start-1' : ''
+              }`}
+            >
+              <FloorPanel
+                agents={office.agents}
+                deskStatus={deskStatus}
+                onMove={moveAgent}
+                onReorder={moveAgentTo}
+                onEdit={setEditingId}
+                orientation={layout === 'wide-pipeline' ? 'horizontal' : 'vertical'}
+              />
+            </div>
+            <div
+              className={`min-w-0 ${
+                layout === 'wide-pipeline' ? 'order-3 lg:col-start-2 lg:row-start-2' : ''
+              }`}
+            >
+              <TasksPanel
+                tasks={office.tasks}
+                agentsCount={office.agents.length}
+                connection={connection}
+                workspaceReady={WORKSPACE_SPACES.every(
+                  (space) => !!workspace.handles[space] && workspace.permissions[space] === 'granted',
+                )}
+                selectedId={selectedTaskId}
+                onSelect={setSelectedTaskId}
+                onOpenConnection={openConnection}
+              />
+            </div>
+          </main>
+        </>
       )}
 
       <footer className="mt-auto border-t border-border-strong pt-3 font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
