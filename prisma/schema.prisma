@@ -1,0 +1,69 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model OfficeState {
+  id          String   @id
+  initialized Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+}
+
+model Agent {
+  id              String  @id
+  name            String
+  role            String
+  instructions    String
+  model           String
+  approval        Boolean
+  workspaceSpaces String
+  directoryAccess String?
+  createdAt       Float
+  position        Int
+
+  @@index([position])
+}
+
+model OfficeTask {
+  id        String           @id
+  title     String
+  brief     String
+  pdf       String?
+  status    String
+  createdAt Float
+  updatedAt Float
+  position  Int
+  steps     OfficeTaskStep[]
+
+  @@index([position])
+}
+
+model OfficeTaskStep {
+  id           String     @id
+  taskId       String
+  position     Int
+  agentId      String
+  agentName    String
+  agentRole    String
+  instructions String
+  model        String
+  approval     Boolean
+  status       String
+  output       String
+  error        String?
+  note         String
+  startedAt    Float?
+  finishedAt   Float?
+  task         OfficeTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, position])
+}

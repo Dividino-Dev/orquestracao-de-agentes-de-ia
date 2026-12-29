@@ -11,6 +11,11 @@ const EMPTY: OfficeState = { version: 2, connection: null, agents: [], tasks: []
 let state: OfficeState | null = null
 const listeners = new Set<() => void>()
 let persistTimer: ReturnType<typeof setTimeout> | null = null
+let databaseTimer: ReturnType<typeof setTimeout> | null = null
+let databaseReady = false
+let databaseWrite: Promise<void> = Promise.resolve()
+let initialization: Promise<void> | null = null
+let persistenceError: string | null = null
 
 function isBrowser() {
   return typeof window !== 'undefined'
@@ -108,7 +113,7 @@ function load(): OfficeState {
   }
 }
 
-function persistNow() {
+function persistLocal() {
   if (!isBrowser() || !state) return
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
@@ -117,11 +122,45 @@ function persistNow() {
   }
 }
 
+async function writeDatabase(snapshot: OfficeState) {
+  const response = await fetch('/api/office', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agents: snapshot.agents, tasks: snapshot.tasks }),
+  })
+  if (!response.ok) throw new Error('Database write failed')
+}
+
+function setPersistenceError(error: string | null) {
+  if (persistenceError === error) return
+  persistenceError = error
+  emit()
+}
+
+function scheduleDatabasePersist() {
+  if (!databaseReady || databaseTimer) return
+  databaseTimer = setTimeout(() => {
+    databaseTimer = null
+    const snapshot = getOfficeSnapshot()
+    databaseWrite = databaseWrite
+      .catch(() => {})
+      .then(() => writeDatabase(snapshot))
+      .then(() => setPersistenceError(null))
+      .catch(() => setPersistenceError('O banco SQLite não respondeu. As alterações estão apenas na cópia local.'))
+  }, 500)
+}
+
+function persistNow() {
+  persistLocal()
+  scheduleDatabasePersist()
+}
+
 function schedulePersist() {
   if (!isBrowser() || persistTimer) return
   persistTimer = setTimeout(() => {
     persistTimer = null
-    persistNow()
+    persistLocal()
+    scheduleDatabasePersist()
   }, 150)
 }
 
@@ -150,6 +189,55 @@ function mutate(recipe: (current: OfficeState) => OfficeState) {
 
 export function useOffice(): OfficeState {
   return useSyncExternalStore(subscribe, getOfficeSnapshot, () => EMPTY)
+}
+
+export function getOfficePersistenceError(): string | null {
+  return persistenceError
+}
+
+export function useOfficePersistenceError(): string | null {
+  return useSyncExternalStore(subscribe, getOfficePersistenceError, () => null)
+}
+
+export function initializeOffice(): Promise<void> {
+  if (!isBrowser()) return Promise.resolve()
+  if (initialization) return initialization
+
+  const localState = getOfficeSnapshot()
+  initialization = (async () => {
+    const response = await fetch('/api/office', { cache: 'no-store' })
+    if (!response.ok) throw new Error('Database read failed')
+    const result = (await response.json()) as {
+      initialized?: unknown
+      state?: { agents?: unknown; tasks?: unknown }
+    }
+    if (typeof result.initialized !== 'boolean') throw new Error('Invalid database response')
+
+    if (result.initialized) {
+      if (!result.state || !Array.isArray(result.state.agents) || !Array.isArray(result.state.tasks)) {
+        throw new Error('Invalid database state')
+      }
+      state = sanitize({
+        version: 2,
+        connection: localState.connection,
+        agents: result.state.agents,
+        tasks: result.state.tasks,
+      })
+    } else {
+      await writeDatabase(localState)
+    }
+
+    databaseReady = true
+    setPersistenceError(null)
+    persistLocal()
+    emit()
+  })().catch((error: unknown) => {
+    setPersistenceError('Não foi possível conectar ao banco SQLite. A cópia local foi mantida.')
+    initialization = null
+    throw error
+  })
+
+  return initialization
 }
 
 if (isBrowser()) {

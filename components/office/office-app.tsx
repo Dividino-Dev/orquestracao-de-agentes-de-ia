@@ -8,11 +8,20 @@ import { FloorPanel, type DeskStatus } from './floor-panel'
 import { HirePanel } from './hire-panel'
 import type { AgentPreset } from './presets'
 import { SiteHeader } from './site-header'
-import { addAgent, clearAgents, moveAgent, moveAgentTo, useOffice } from './store'
+import {
+  addAgent,
+  clearAgents,
+  initializeOffice,
+  moveAgent,
+  moveAgentTo,
+  useOffice,
+  useOfficePersistenceError,
+} from './store'
 import { TaskBoardPanel, TaskHistoryPanel } from './tasks-panel'
 
 export function OfficeApp() {
   const office = useOffice()
+  const persistenceError = useOfficePersistenceError()
   const [hydrated, setHydrated] = useState(false)
   const [layout, setLayout] = useState<'columns' | 'wide-pipeline'>('columns')
   const [connectOpen, setConnectOpen] = useState(false)
@@ -20,7 +29,15 @@ export function OfficeApp() {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
 
   useEffect(() => {
-    setHydrated(true)
+    let active = true
+    initializeOffice()
+      .catch(() => {})
+      .finally(() => {
+        if (active) setHydrated(true)
+      })
+    return () => {
+      active = false
+    }
   }, [])
 
   const connection = office.connection
@@ -76,6 +93,11 @@ export function OfficeApp() {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-[1340px] flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8">
+      {persistenceError ? (
+        <div role="alert" className="rounded-lg border border-destructive/30 bg-card px-4 py-3 text-sm text-destructive">
+          {persistenceError}
+        </div>
+      ) : null}
       <SiteHeader connection={connection} onOpenConnection={openConnection} />
 
       {!hydrated ? (
