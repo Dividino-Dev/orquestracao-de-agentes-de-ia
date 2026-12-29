@@ -19,6 +19,15 @@ export function SiteHeader({ connection, onOpenConnection }: SiteHeaderProps) {
   const [quotaFields, setQuotaFields] = useState<CopilotQuotaFields | null>(null)
   const quota = connection?.quota ?? null
   const percentRemaining = quota?.percentRemaining ?? null
+  const quotaPercentages = (['chat', 'completions', 'premium_interactions'] as const).flatMap((category) => {
+    const value = quotaFields?.quota_snapshots?.[category]?.percent_remaining
+    return typeof value === 'number' && Number.isFinite(value) ? [{ category, value }] : []
+  })
+  const displayQuotaPercentages = quotaPercentages.length > 0
+    ? quotaPercentages
+    : percentRemaining !== null
+      ? [{ category: 'chat' as const, value: percentRemaining }]
+      : []
 
   useEffect(() => {
     if (!connection) {
@@ -90,40 +99,39 @@ export function SiteHeader({ connection, onOpenConnection }: SiteHeaderProps) {
         </button>
         {connection ? (
           <>
-            <span
-              role="status"
-              title={
-                quota && percentRemaining !== null
-                  ? `quota_snapshots.chat.percent_remaining: ${percentRemaining}${
-                      quota.resetAt ? `. Renova em ${quota.resetAt}` : ''
-                    }`
-                  : quotaError || 'A API do Copilot não informou quota_snapshots.chat.percent_remaining.'
-              }
-              aria-label={
-                percentRemaining !== null
-                  ? `${percentRemaining}% de cota restante`
-                  : 'Percentual de cota restante indisponível'
-              }
-              className={cn(
-                'rounded-full border px-3 py-1.5 font-mono text-[12px] font-medium',
-                percentRemaining !== null && percentRemaining <= 10
-                  ? 'border-destructive/30 bg-destructive/5 text-destructive'
-                  : percentRemaining !== null && percentRemaining <= 25
-                    ? 'border-warning/60 bg-warning-soft text-warning-foreground'
-                    : 'border-border bg-card text-muted-foreground',
-              )}
+            <details
+              className="group relative"
+              onMouseEnter={(event) => {
+                event.currentTarget.open = true
+              }}
+              onMouseLeave={(event) => {
+                event.currentTarget.open = false
+              }}
             >
-              {percentRemaining !== null ? `Cota restante ·  ${percentRemaining}%` : 'Cota indisponível'}
-            </span>
-            <details className="relative">
-              <summary className="cursor-pointer rounded-full border border-border bg-card px-3 py-1.5 text-[12px] text-foreground hover:bg-secondary">
-                Ver campos da API
+              <summary className="cursor-pointer list-none rounded-full border border-border bg-card px-3 py-1.5 font-mono text-[12px] font-medium text-foreground hover:bg-secondary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40">
+                COTAS
               </summary>
-              <pre className="absolute right-0 z-20 mt-2 max-h-80 w-[min(90vw,32rem)] overflow-auto rounded-lg border border-border bg-card p-3 font-mono text-[11px] leading-relaxed text-foreground shadow-lg">
-                {quotaFields
-                  ? JSON.stringify(quotaFields, null, 2)
-                  : quotaError || 'Aguardando resposta da API de cotas…'}
-              </pre>
+              <div className="absolute right-0 z-20 w-64 rounded-lg border border-border bg-card p-3 text-foreground shadow-lg">
+                {displayQuotaPercentages.length > 0 ? (
+                  <dl className="space-y-2 font-mono text-[12px]">
+                    {displayQuotaPercentages.map(({ category, value }) => (
+                      <div key={category} className="flex items-center justify-between gap-4">
+                        <dt className="text-muted-foreground">{category}</dt>
+                        <dd className="font-medium">{value}%</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : (
+                  <p className="text-[12px] text-muted-foreground">
+                    {quotaError || 'Percentuais de cota indisponíveis.'}
+                  </p>
+                )}
+                {quota?.resetAt ? (
+                  <p className="mt-3 border-t border-border pt-2 text-[11px] text-muted-foreground">
+                    Renova em {quota.resetAt}
+                  </p>
+                ) : null}
+              </div>
             </details>
           </>
         ) : null}
