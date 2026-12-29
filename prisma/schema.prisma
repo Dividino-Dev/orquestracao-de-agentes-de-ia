@@ -12,6 +12,12 @@ datasource db {
   provider = "sqlite"
 }
 
+model Squad {
+  id        String   @id
+  name      String
+  createdAt DateTime @default(now())
+}
+
 model OfficeState {
   id          String   @id
   initialized Boolean  @default(false)
@@ -20,21 +26,25 @@ model OfficeState {
 
 model Agent {
   id              String  @id
+  squadId         String  @default("main")
   name            String
   role            String
   instructions    String
   model           String
   approval        Boolean
+  inPipeline      Boolean @default(true)
   workspaceSpaces String
   directoryAccess String?
   createdAt       Float
   position        Int
 
   @@index([position])
+  @@index([squadId, position])
 }
 
 model OfficeTask {
   id        String           @id
+  squadId   String           @default("main")
   title     String
   brief     String
   pdf       String?
@@ -45,6 +55,7 @@ model OfficeTask {
   steps     OfficeTaskStep[]
 
   @@index([position])
+  @@index([squadId, position])
 }
 
 model OfficeTaskStep {

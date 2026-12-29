@@ -19,9 +19,10 @@ type AgentDialogProps = {
   connection: CopilotConnection | null
   onClose: () => void
   onOpenConnection: () => void
+  onCreate?: (agent: Agent) => void
 }
 
-export function AgentDialog({ open, agent, connection, onClose, onOpenConnection }: AgentDialogProps) {
+export function AgentDialog({ open, agent, connection, onClose, onOpenConnection, onCreate }: AgentDialogProps) {
   const ids = {
     name: useId(),
     role: useId(),
@@ -38,12 +39,13 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
   const [directoryBusy, setDirectoryBusy] = useState(false)
   const pendingHandles = useRef(new Map<string, FileSystemDirectoryHandle>())
   const [error, setError] = useState<string | null>(null)
-  const [confirmRemove, setConfirmRemove] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState<0 | 1 | 2>(0)
   const loadedFor = useRef<string | null>(null)
 
   useEffect(() => {
     if (!open) {
       loadedFor.current = null
+      setConfirmRemove(0)
       return
     }
     if (!agent || loadedFor.current === agent.id) return
@@ -58,7 +60,7 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
       : { enabled: false, spaces: [], directories: [] })
     pendingHandles.current.clear()
     setError(null)
-    setConfirmRemove(false)
+    setConfirmRemove(0)
   }, [open, agent])
 
   const models = connection?.models ?? []
@@ -81,14 +83,16 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
         const handle = pendingHandles.current.get(directory.id)
         if (handle) await saveAgentDirectory(directory.id, handle)
       }
-      updateAgent(agent.id, {
+      const patch = {
         name: nextName,
         role: role.trim(),
         instructions: instructions.trim(),
         model: nextModel,
         approval,
         directoryAccess: { ...directoryAccess, legacyAreasDismissed: true },
-      })
+      }
+      if (onCreate) onCreate({ ...agent, ...patch })
+      else updateAgent(agent.id, patch)
       for (const directory of agent.directoryAccess?.directories ?? []) {
         if (!directoryAccess.directories.some((item) => item.id === directory.id)) {
           await saveAgentDirectory(directory.id, null)
@@ -160,8 +164,8 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
 
   function handleRemove() {
     if (!agent) return
-    if (!confirmRemove) {
-      setConfirmRemove(true)
+    if (confirmRemove < 2) {
+      setConfirmRemove(confirmRemove === 0 ? 1 : 2)
       return
     }
     removeAgent(agent.id)
@@ -177,16 +181,25 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
       description="As instruções abaixo são o que este agente recebe antes de cada entrega."
       footer={
         <>
-          {agent ? (
+          {confirmRemove === 2 ? (
+            <p role="alert" className="w-full text-[13px] text-destructive">
+              Esta ação excluirá o agente do squad, não apenas o retirará do pipeline. O histórico das tarefas será mantido.
+            </p>
+          ) : null}
+          {agent && !onCreate ? (
             <Button
               type="button"
-              variant={confirmRemove ? 'destructive' : 'ghost'}
+              variant={confirmRemove > 0 ? 'destructive' : 'ghost'}
               size="sm"
               onClick={handleRemove}
-              onBlur={() => setConfirmRemove(false)}
             >
               <Trash2 />
-              {confirmRemove ? 'Confirmar exclusão' : 'Excluir agente'}
+              {confirmRemove === 2 ? 'Excluir definitivamente' : confirmRemove === 1 ? 'Confirmar exclusão' : 'Excluir agente'}
+            </Button>
+          ) : null}
+          {confirmRemove > 0 ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => setConfirmRemove(0)}>
+              Voltar
             </Button>
           ) : null}
           <div className="ml-auto flex items-center gap-2">

@@ -6,6 +6,7 @@ import { WORKSPACE_SPACES, type WorkspaceSpace } from './workspace'
 import type { Agent, OfficeState, Step, Task } from './types'
 
 const STORAGE_KEY = 'escritorio-agentes:v2'
+const CONNECTION_KEY = 'escritorio-agentes:connection'
 const EMPTY: OfficeState = { version: 2, connection: null, agents: [], tasks: [] }
 
 let state: OfficeState | null = null
@@ -19,6 +20,19 @@ let persistenceError: string | null = null
 
 function isBrowser() {
   return typeof window !== 'undefined'
+}
+
+function currentSquadId() {
+  return new URLSearchParams(window.location.search).get('squad') || 'main'
+}
+
+function storageKey() {
+  const squadId = currentSquadId()
+  return squadId === 'main' ? STORAGE_KEY : `${STORAGE_KEY}:${squadId}`
+}
+
+function officeUrl() {
+  return `/api/office?squadId=${encodeURIComponent(currentSquadId())}`
 }
 
 function uid(): string {
@@ -80,6 +94,7 @@ function sanitize(raw: unknown): OfficeState {
         instructions: typeof a.instructions === 'string' ? a.instructions : '',
         model: typeof a.model === 'string' ? a.model : '',
         approval: a.approval === true,
+        inPipeline: a.inPipeline !== false,
         workspaceSpaces,
         directoryAccess,
         createdAt: typeof a.createdAt === 'number' ? a.createdAt : Date.now(),
@@ -105,9 +120,12 @@ function sanitize(raw: unknown): OfficeState {
 
 function load(): OfficeState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return EMPTY
-    return sanitize(JSON.parse(raw))
+    const raw = window.localStorage.getItem(storageKey())
+    const local = raw ? sanitize(JSON.parse(raw)) : EMPTY
+    const shared = window.localStorage.getItem(CONNECTION_KEY)
+    const legacy = window.localStorage.getItem(STORAGE_KEY)
+    const connection = shared !== null ? JSON.parse(shared) : legacy ? sanitize(JSON.parse(legacy)).connection : null
+    return sanitize({ ...local, connection })
   } catch {
     return EMPTY
   }
@@ -116,14 +134,15 @@ function load(): OfficeState {
 function persistLocal() {
   if (!isBrowser() || !state) return
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+    window.localStorage.setItem(storageKey(), JSON.stringify(state))
+    window.localStorage.setItem(CONNECTION_KEY, JSON.stringify(state.connection))
   } catch {
     // armazenamento cheio ou bloqueado: o estado continua em memória
   }
 }
 
 async function writeDatabase(snapshot: OfficeState) {
-  const response = await fetch('/api/office', {
+  const response = await fetch(officeUrl(), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ agents: snapshot.agents, tasks: snapshot.tasks }),
@@ -205,7 +224,7 @@ export function initializeOffice(): Promise<void> {
 
   const localState = getOfficeSnapshot()
   initialization = (async () => {
-    const response = await fetch('/api/office', { cache: 'no-store' })
+    const response = await fetch(officeUrl(), { cache: 'no-store' })
     if (!response.ok) throw new Error('Database read failed')
     const result = (await response.json()) as {
       initialized?: unknown
@@ -238,6 +257,36 @@ export function initializeOffice(): Promise<void> {
   })
 
   return initialization
+}
+
+export async function flushOffice() {
+  if (persistTimer) clearTimeout(persistTimer)
+  if (databaseTimer) clearTimeout(databaseTimer)
+  persistTimer = null
+  databaseTimer = null
+  persistLocal()
+  if (!databaseReady) throw new Error('O escritório ainda não está conectado ao banco.')
+  const snapshot = getOfficeSnapshot()
+  databaseWrite = databaseWrite.catch(() => {}).then(() => writeDatabase(snapshot))
+  await databaseWrite
+}
+
+export function forgetDeletedSquad(squadId: string) {
+  if (!isBrowser()) return
+  if (currentSquadId() === squadId) {
+    if (persistTimer) clearTimeout(persistTimer)
+    if (databaseTimer) clearTimeout(databaseTimer)
+    persistTimer = null
+    databaseTimer = null
+    databaseReady = false
+    initialization = null
+    state = null
+    setPersistenceError(null)
+  }
+  try {
+    window.localStorage.removeItem(squadId === 'main' ? STORAGE_KEY : `${STORAGE_KEY}:${squadId}`)
+  } catch {
+  }
 }
 
 if (isBrowser()) {
@@ -273,14 +322,23 @@ export function clearAgents() {
   mutate((current) => ({ ...current, agents: [] }))
 }
 
+export function setAgentPipeline(id: string, inPipeline: boolean) {
+  mutate((current) => ({
+    ...current,
+    agents: current.agents.map((agent) => agent.id === id ? { ...agent, inPipeline } : agent),
+  }))
+}
+
 export function moveAgent(id: string, offset: -1 | 1) {
   mutate((current) => {
-    const from = current.agents.findIndex((agent) => agent.id === id)
-    const to = from + offset
-    if (from < 0 || to < 0 || to >= current.agents.length) return current
+    const active = current.agents.filter((agent) => agent.inPipeline !== false)
+    const from = active.findIndex((agent) => agent.id === id)
+    const target = active[from + offset]
+    if (from < 0 || !target) return current
     const agents = [...current.agents]
-    const [item] = agents.splice(from, 1)
-    agents.splice(to, 0, item)
+    const sourceIndex = agents.findIndex((agent) => agent.id === id)
+    const targetIndex = agents.findIndex((agent) => agent.id === target.id)
+    ;[agents[sourceIndex], agents[targetIndex]] = [agents[targetIndex], agents[sourceIndex]]
     return { ...current, agents }
   })
 }
@@ -345,14 +403,15 @@ export function disconnect() {
 
 export function createTask(input: { title: string; brief: string; pdf?: Task['pdf'] }): string | null {
   const current = getOfficeSnapshot()
-  if (current.agents.length === 0) return null
+  const pipelineAgents = current.agents.filter((agent) => agent.inPipeline !== false)
+  if (pipelineAgents.length === 0) return null
   const title = input.title.trim().slice(0, 160)
   const brief = input.brief.trim().slice(0, 20_000)
   if (!title || !brief) return null
 
   const id = uid()
   const now = Date.now()
-  const steps: Step[] = current.agents.map((agent) => ({
+  const steps: Step[] = pipelineAgents.map((agent) => ({
     id: uid(),
     agentId: agent.id,
     agentName: agent.name,

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Columns3, Rows3 } from 'lucide-react'
+import { ArrowLeft, Columns3, Rows3 } from 'lucide-react'
 
 import { AgentDialog } from './agent-dialog'
 import { ConnectDialog } from './connect-dialog'
@@ -12,13 +12,16 @@ import { SiteHeader } from './site-header'
 import {
   addAgent,
   clearAgents,
+  flushOffice,
   initializeOffice,
   moveAgent,
   moveAgentTo,
+  setAgentPipeline,
   useOffice,
   useOfficePersistenceError,
 } from './store'
 import { TaskBoardPanel, TaskHistoryPanel } from './tasks-panel'
+import type { Agent } from './types'
 
 export function OfficeApp() {
   const office = useOffice()
@@ -27,7 +30,11 @@ export function OfficeApp() {
   const [layout, setLayout] = useState<'columns' | 'wide-pipeline'>('wide-pipeline')
   const [connectOpen, setConnectOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [newAgent, setNewAgent] = useState<Agent | null>(null)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+  const [squadName, setSquadName] = useState('Escritório')
+  const [navigationError, setNavigationError] = useState('')
+  const [leaving, setLeaving] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -41,7 +48,17 @@ export function OfficeApp() {
     }
   }, [])
 
+  useEffect(() => {
+    const squadId = new URLSearchParams(window.location.search).get('squad')
+    fetch(`/api/office?squadId=${encodeURIComponent(squadId || 'main')}`, { cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: { squadName?: string } | null) => { if (data?.squadName) setSquadName(data.squadName) })
+      .catch(() => {})
+  }, [])
+
   const connection = office.connection
+  const pipelineAgents = office.agents.filter((agent) => agent.inPipeline !== false)
+  const busy = office.tasks.some((task) => task.status === 'running')
 
   const pipelineTask =
     office.tasks.find((task) => task.id === selectedTaskId) ??
@@ -73,10 +90,12 @@ export function OfficeApp() {
     return map
   }, [office.agents, pipelineTask])
 
-  const editingAgent = editingId ? (office.agents.find((agent) => agent.id === editingId) ?? null) : null
+  const editingAgent = newAgent ?? (editingId ? (office.agents.find((agent) => agent.id === editingId) ?? null) : null)
 
   function handleHire(preset: AgentPreset) {
-    const id = addAgent({
+    setNewAgent({
+      id: `draft-${Date.now()}`,
+      createdAt: Date.now(),
       name: preset.name || `Agente ${office.agents.length + 1}`,
       role: preset.role,
       instructions: preset.instructions,
@@ -85,11 +104,22 @@ export function OfficeApp() {
       model: connection?.models[0]?.id ?? '',
       workspaceSpaces: [],
     })
-    setEditingId(id)
   }
 
   function openConnection() {
     setConnectOpen(true)
+  }
+
+  async function returnToSquads() {
+    setLeaving(true)
+    setNavigationError('')
+    try {
+      await flushOffice()
+      window.location.assign('/')
+    } catch {
+      setNavigationError('Não foi possível salvar o escritório. Verifique a conexão com o banco antes de sair.')
+      setLeaving(false)
+    }
   }
 
   return (
@@ -100,6 +130,15 @@ export function OfficeApp() {
         </div>
       ) : null}
       <SiteHeader connection={connection} onOpenConnection={openConnection} />
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={returnToSquads} disabled={!hydrated || leaving || office.tasks.some((task) => task.status === 'running')} title={office.tasks.some((task) => task.status === 'running') ? 'Aguarde a tarefa em execução' : 'Voltar aos squads'} className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-50">
+          <ArrowLeft aria-hidden className="size-4" /> Squads
+        </button>
+        <span aria-hidden className="text-muted-foreground">/</span>
+        <span className="min-w-0 break-words text-sm font-semibold">{squadName}</span>
+      </div>
+      {navigationError ? <p role="alert" className="text-sm text-destructive">{navigationError}</p> : null}
 
       {!hydrated ? (
         <div className="rounded-xl border border-dashed border-border-strong bg-card/60 px-5 py-10 text-center text-[13px] text-muted-foreground">
@@ -151,7 +190,7 @@ export function OfficeApp() {
                 layout === 'wide-pipeline' ? 'order-1 lg:col-start-1 lg:row-start-1' : ''
               }`}
             >
-              <HirePanel connection={connection} onHire={handleHire} onOpenConnection={openConnection} />
+              <HirePanel agents={office.agents} connection={connection} onHire={handleHire} onEdit={setEditingId} onAddToPipeline={(id) => setAgentPipeline(id, true)} busy={busy} onOpenConnection={openConnection} />
             </div>
             <div
               className={`min-w-0 ${
@@ -159,13 +198,14 @@ export function OfficeApp() {
               }`}
             >
               <FloorPanel
-                agents={office.agents}
+                agents={pipelineAgents}
                 deskStatus={deskStatus}
                 onMove={moveAgent}
                 onReorder={moveAgentTo}
                 onEdit={setEditingId}
+                onRemoveFromPipeline={(id) => setAgentPipeline(id, false)}
                 onClear={clearAgents}
-                busy={office.tasks.some((task) => task.status === 'running')}
+                busy={busy}
                 orientation={layout === 'wide-pipeline' ? 'horizontal' : 'vertical'}
               />
             </div>
@@ -187,7 +227,7 @@ export function OfficeApp() {
             >
               <TaskBoardPanel
                 tasks={office.tasks}
-                agentsCount={office.agents.length}
+                agentsCount={pipelineAgents.length}
                 connection={connection}
                 onSelect={setSelectedTaskId}
                 onOpenConnection={openConnection}
@@ -205,9 +245,14 @@ export function OfficeApp() {
         open={!!editingAgent}
         agent={editingAgent}
         connection={connection}
-        onClose={() => setEditingId(null)}
+        onClose={() => { setEditingId(null); setNewAgent(null) }}
+        onCreate={newAgent ? (agent) => {
+          const { id, createdAt, ...input } = agent
+          addAgent(input)
+        } : undefined}
         onOpenConnection={() => {
           setEditingId(null)
+          setNewAgent(null)
           setConnectOpen(true)
         }}
       />

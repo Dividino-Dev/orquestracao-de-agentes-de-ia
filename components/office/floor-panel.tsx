@@ -10,6 +10,7 @@ import {
   Eye,
   Loader2,
   Trash2,
+  UserRoundMinus,
   X,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -30,6 +31,7 @@ type FloorPanelProps = {
   onMove: (id: string, offset: -1 | 1) => void
   onReorder: (id: string, targetId: string) => void
   onEdit: (id: string) => void
+  onRemoveFromPipeline: (id: string) => void
   onClear: () => void
   busy: boolean
   orientation?: 'vertical' | 'horizontal'
@@ -41,6 +43,7 @@ export function FloorPanel({
   onMove,
   onReorder,
   onEdit,
+  onRemoveFromPipeline,
   onClear,
   busy,
   orientation = 'vertical',
@@ -48,7 +51,7 @@ export function FloorPanel({
   const horizontal = orientation === 'horizontal'
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
-  const [confirmClear, setConfirmClear] = useState(false)
+  const [confirmClear, setConfirmClear] = useState<0 | 1 | 2>(0)
 
   return (
     <Panel aria-labelledby="floor-title">
@@ -70,20 +73,25 @@ export function FloorPanel({
 
       {agents.length > 0 ? (
         <div className="px-5 pt-3">
-          {confirmClear ? (
+          {confirmClear > 0 ? (
             <div className="flex flex-col items-start gap-2">
-              <p className="text-[13px] text-muted-foreground">
-                Remover todos os agentes da pipeline? O histórico e a conexão serão mantidos.
+              <p role={confirmClear === 2 ? 'alert' : undefined} className={cn('text-[13px]', confirmClear === 2 ? 'text-destructive' : 'text-muted-foreground')}>
+                {confirmClear === 2
+                  ? 'Esta ação excluirá todos os agentes do squad, inclusive os que estão fora do pipeline. Eles não serão apenas retirados do pipeline. O histórico das tarefas será mantido.'
+                  : 'Excluir todos os agentes do squad? O histórico e a conexão serão mantidos.'}
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" size="xs" variant="destructive" disabled={busy} onClick={() => {
-                  onClear()
-                  setConfirmClear(false)
+                  if (confirmClear === 1) setConfirmClear(2)
+                  else {
+                    onClear()
+                    setConfirmClear(0)
+                  }
                 }}>
                   <Trash2 />
-                  Confirmar exclusão
+                  {confirmClear === 2 ? 'Excluir definitivamente' : 'Confirmar exclusão'}
                 </Button>
-                <Button type="button" size="xs" variant="outline" onClick={() => setConfirmClear(false)}>
+                <Button type="button" size="xs" variant="outline" onClick={() => setConfirmClear(0)}>
                   Cancelar
                 </Button>
               </div>
@@ -94,11 +102,11 @@ export function FloorPanel({
               size="xs"
               variant="outline"
               disabled={busy}
-              title={busy ? 'Cancele ou aguarde a tarefa em execução.' : 'Remover todos os agentes da pipeline'}
-              onClick={() => setConfirmClear(true)}
+              title={busy ? 'Cancele ou aguarde a tarefa em execução.' : 'Excluir todos os agentes do squad'}
+              onClick={() => setConfirmClear(1)}
             >
               <Trash2 />
-              Apagar pipeline
+              Excluir todos os agentes
             </Button>
           )}
         </div>
@@ -109,8 +117,7 @@ export function FloorPanel({
           <div className="rounded-lg border border-dashed border-border-strong bg-secondary/50 px-4 py-8 text-center">
             <p className="text-sm font-medium text-foreground">O andar está vazio</p>
             <p className="mx-auto mt-1 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-              Contrate um agente no painel ao lado. Ele aparece aqui como uma cadeira, e a ordem das cadeiras é a ordem
-              em que o trabalho passa de um para o outro.
+              Adicione agentes da equipe ao pipeline para montar o fluxo.
             </p>
           </div>
         </div>
@@ -273,6 +280,16 @@ export function FloorPanel({
                         Ficha
                       </button>
                       <div className="flex items-center gap-0.5">
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => onRemoveFromPipeline(agent.id)}
+                          disabled={busy}
+                          title={busy ? 'Aguarde a tarefa em execução.' : 'Retirar do pipeline'}
+                          aria-label={`Retirar ${agent.name} do pipeline`}
+                        >
+                          <UserRoundMinus />
+                        </Button>
                         <Button
                           variant="ghost"
                           size="icon-xs"

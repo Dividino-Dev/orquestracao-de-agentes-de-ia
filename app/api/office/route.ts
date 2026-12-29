@@ -4,7 +4,9 @@ import type { Agent, Step, Task } from '@/components/office/types'
 
 export const runtime = 'nodejs'
 
-const OFFICE_STATE_ID = 'main'
+function squadIdFromRequest(request: Request) {
+  return new URL(request.url).searchParams.get('squadId') || 'main'
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -42,6 +44,7 @@ function isAgent(value: unknown): value is Agent {
     typeof value.instructions === 'string' &&
     typeof value.model === 'string' &&
     typeof value.approval === 'boolean' &&
+    (value.inPipeline === undefined || typeof value.inPipeline === 'boolean') &&
     Array.isArray(value.workspaceSpaces) &&
     value.workspaceSpaces.every((space) => typeof space === 'string') &&
     isFiniteNumber(value.createdAt) &&
@@ -70,19 +73,24 @@ function parseJson<T>(value: string | null, fallback: T): T {
   return JSON.parse(value) as T
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const officeState = await prisma.officeState.findUnique({ where: { id: OFFICE_STATE_ID } })
-    if (!officeState?.initialized) return jsonNoStore({ initialized: false })
+    const squadId = squadIdFromRequest(request)
+    const squad = await prisma.squad.findUnique({ where: { id: squadId } })
+    if (!squad) return jsonNoStore({ error: 'Squad não encontrado.' }, 404)
+    const officeState = await prisma.officeState.findUnique({ where: { id: squadId } })
+    if (!officeState?.initialized) return jsonNoStore({ initialized: false, squadName: squad.name })
 
-    const agents = await prisma.agent.findMany({ orderBy: { position: 'asc' } })
+    const agents = await prisma.agent.findMany({ where: { squadId }, orderBy: { position: 'asc' } })
     const tasks = await prisma.officeTask.findMany({
+      where: { squadId },
       orderBy: { position: 'asc' },
       include: { steps: { orderBy: { position: 'asc' } } },
     })
 
     return jsonNoStore({
       initialized: true,
+      squadName: squad.name,
       state: {
         agents: agents.map((agent) => ({
           id: agent.id,
@@ -91,6 +99,7 @@ export async function GET() {
           instructions: agent.instructions,
           model: agent.model,
           approval: agent.approval,
+          inPipeline: agent.inPipeline,
           workspaceSpaces: parseJson<string[]>(agent.workspaceSpaces, []),
           directoryAccess: parseJson<Agent['directoryAccess']>(agent.directoryAccess, undefined),
           createdAt: agent.createdAt,
@@ -127,6 +136,7 @@ export async function GET() {
 }
 
 export async function PUT(req: Request) {
+  const squadId = squadIdFromRequest(req)
   const body = await readJsonObject(req)
   if (
     !body ||
@@ -145,19 +155,25 @@ export async function PUT(req: Request) {
 
   try {
     await prisma.$transaction(async (transaction) => {
-      await transaction.officeTaskStep.deleteMany()
-      await transaction.officeTask.deleteMany()
-      await transaction.agent.deleteMany()
+      const squad = await transaction.squad.findUnique({ where: { id: squadId } })
+      if (!squad) throw new Error('Squad not found')
+      const existingAgents = await transaction.agent.findMany({ where: { squadId }, select: { id: true, inPipeline: true } })
+      const existingPipeline = new Map(existingAgents.map((agent) => [agent.id, agent.inPipeline]))
+      await transaction.officeTaskStep.deleteMany({ where: { task: { squadId } } })
+      await transaction.officeTask.deleteMany({ where: { squadId } })
+      await transaction.agent.deleteMany({ where: { squadId } })
 
       if (agents.length > 0) {
         await transaction.agent.createMany({
           data: agents.map((agent, position) => ({
             id: agent.id,
+            squadId,
             name: agent.name,
             role: agent.role,
             instructions: agent.instructions,
             model: agent.model,
             approval: agent.approval,
+            inPipeline: agent.inPipeline ?? existingPipeline.get(agent.id) ?? true,
             workspaceSpaces: JSON.stringify(agent.workspaceSpaces),
             directoryAccess: agent.directoryAccess ? JSON.stringify(agent.directoryAccess) : null,
             createdAt: agent.createdAt,
@@ -170,6 +186,7 @@ export async function PUT(req: Request) {
         await transaction.officeTask.createMany({
           data: tasks.map((task, position) => ({
             id: task.id,
+            squadId,
             title: task.title,
             brief: task.brief,
             pdf: task.pdf ? JSON.stringify(task.pdf) : null,
@@ -203,8 +220,8 @@ export async function PUT(req: Request) {
       if (steps.length > 0) await transaction.officeTaskStep.createMany({ data: steps })
 
       await transaction.officeState.upsert({
-        where: { id: OFFICE_STATE_ID },
-        create: { id: OFFICE_STATE_ID, initialized: true },
+        where: { id: squadId },
+        create: { id: squadId, initialized: true },
         update: { initialized: true },
       })
     })

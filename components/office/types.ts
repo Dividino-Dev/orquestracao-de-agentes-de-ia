@@ -17,6 +17,7 @@ export type Agent = {
   instructions: string
   model: string
   approval: boolean
+  inPipeline?: boolean
   workspaceSpaces: WorkspaceSpace[]
   directoryAccess?: AgentDirectoryAccess
   createdAt: number

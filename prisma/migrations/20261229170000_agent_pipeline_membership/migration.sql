@@ -1,0 +1,1 @@
+ALTER TABLE "Agent" ADD COLUMN "inPipeline" BOOLEAN NOT NULL DEFAULT true;

@@ -39,7 +39,7 @@ export function TaskComposer({
 
   let blocked: string | null = null
   if (!connected) blocked = 'Conecte o GitHub Copilot para os agentes poderem trabalhar.'
-  else if (agentsCount === 0) blocked = 'Contrate ao menos um agente no andar para montar a fila.'
+  else if (agentsCount === 0) blocked = 'Adicione ao menos um agente ao pipeline para montar a fila.'
   else if (busy) blocked = 'Uma tarefa já está em execução. Espere terminar ou cancele antes de começar outra.'
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
