@@ -41,7 +41,7 @@ export function TaskBoardPanel({
   }
 
   return (
-    <Panel aria-labelledby="task-board-title" className="h-full">
+    <Panel aria-labelledby="task-board-title" className="h-full pb-7.5">
       <PanelHeader
         titleId="task-board-title"
         eyebrow="Quadro de tarefa"
