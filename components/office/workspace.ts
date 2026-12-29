@@ -9,7 +9,7 @@ const STORE_NAME = 'handles'
 const HANDLE_KEY_PREFIX = 'directory:'
 const AGENT_HANDLE_KEY_PREFIX = 'agent-directory:'
 const MAX_TREE_ENTRIES = 300
-const MAX_DIRECTORY_DEPTH = 12
+const MAX_SCANNED_DIRECTORIES = 1_000
 const MAX_CONTEXT_CHARS = 18_000
 const MAX_FILE_CHARS = 5_000
 export const WORKSPACE_SPACES = ['Microservico', 'Frontend', 'BFF'] as const
@@ -328,24 +328,29 @@ function isTextFile(path: string): boolean {
   return TEXT_EXTENSIONS.has(extension)
 }
 
-async function collectTextFiles(
-  directory: FileSystemDirectoryHandle,
-  prefix = '',
-  result: Array<{ path: string; handle: FileSystemFileHandle }> = [],
-  depth = 0,
-): Promise<Array<{ path: string; handle: FileSystemFileHandle }>> {
-  for await (const entry of (directory as IterableDirectoryHandle).values()) {
-    if (result.length >= MAX_TREE_ENTRIES) break
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name
-    if (entry.kind === 'directory') {
-      if (depth < MAX_DIRECTORY_DEPTH && !IGNORED_DIRECTORIES.has(entry.name.toLowerCase())) {
-        await collectTextFiles(entry as FileSystemDirectoryHandle, path, result, depth + 1)
+async function collectTextFiles(directory: FileSystemDirectoryHandle): Promise<{
+  files: Array<{ path: string; handle: FileSystemFileHandle }>
+  truncated: boolean
+}> {
+  const files: Array<{ path: string; handle: FileSystemFileHandle }> = []
+  const pending = [{ handle: directory, path: '' }]
+  let truncated = false
+
+  for (let index = 0; index < pending.length; index += 1) {
+    const current = pending[index]
+    for await (const entry of (current.handle as IterableDirectoryHandle).values()) {
+      const path = current.path ? `${current.path}/${entry.name}` : entry.name
+      if (entry.kind === 'directory') {
+        if (IGNORED_DIRECTORIES.has(entry.name.toLowerCase())) continue
+        if (pending.length >= MAX_SCANNED_DIRECTORIES) truncated = true
+        else pending.push({ handle: entry as FileSystemDirectoryHandle, path })
+      } else if (isTextFile(path)) {
+        if (files.length >= MAX_TREE_ENTRIES) return { files, truncated: true }
+        files.push({ path, handle: entry as FileSystemFileHandle })
       }
-    } else if (isTextFile(path)) {
-      result.push({ path, handle: entry as FileSystemFileHandle })
     }
   }
-  return result
+  return { files, truncated }
 }
 
 function filePriority(path: string): number {
@@ -357,6 +362,7 @@ function filePriority(path: string): number {
 export async function readWorkspaceSnapshot(access?: AgentDirectoryAccess): Promise<WorkspaceSnapshot> {
   const directoryNames: Record<string, string> = {}
   const files: Array<{ source: string; path: string; handle: FileSystemFileHandle }> = []
+  const truncatedSources: string[] = []
   const sources: Array<{ key: string; name: string; description: string; write: boolean; handle: FileSystemDirectoryHandle }> = []
   for (const directory of access?.enabled ? access.directories : []) {
     const handle = await loadAgentDirectory(directory.id) as PermissionAwareDirectoryHandle | null
@@ -369,13 +375,16 @@ export async function readWorkspaceSnapshot(access?: AgentDirectoryAccess): Prom
     sources.push({ key, name: handle.name, description: directory.description, write: directory.write === true, handle })
   }
   for (const source of sources) {
-    files.push(...(await collectTextFiles(source.handle)).map((file) => ({ ...file, source: source.key })))
+    const collected = await collectTextFiles(source.handle)
+    files.push(...collected.files.map((file) => ({ ...file, source: source.key })))
+    if (collected.truncated) truncatedSources.push(source.key)
   }
 
   files.sort(
     (a, b) =>
       filePriority(a.path) - filePriority(b.path) ||
       sources.findIndex((source) => source.key === a.source) - sources.findIndex((source) => source.key === b.source) ||
+      a.path.split('/').length - b.path.split('/').length ||
       a.path.localeCompare(b.path),
   )
   const treeLimit = 6_000
@@ -394,6 +403,9 @@ export async function readWorkspaceSnapshot(access?: AgentDirectoryAccess): Prom
     `- ${source.key}: ${source.name} (${source.write ? 'gravação permitida após aprovação' : 'somente leitura'})${source.description ? ` — ${source.description}` : ''}`,
   ).join('\n') || 'Nenhum diretório autorizado.'
   let context = `Diretórios:\n${directoriesContext}\nArquivos de texto encontrados (${files.length}):\n${tree.join('\n')}`
+  if (truncatedSources.length > 0) {
+    context += `\nVarredura parcial em ${truncatedSources.join(', ')}: limite de arquivos ou diretórios atingido; outros caminhos podem não aparecer.`
+  }
   let includedFiles = 0
   let remaining = MAX_CONTEXT_CHARS - context.length
 
@@ -428,7 +440,7 @@ export async function readWorkspaceSnapshot(access?: AgentDirectoryAccess): Prom
     }
   }
 
-  context += `\n\nConteúdo enviado: ${includedFiles} de ${files.length} arquivos. Os outros caminhos aparecem na árvore, mas não tiveram o conteúdo incluído.`
+  context += `\n\nConteúdo enviado: ${includedFiles} de ${files.length} arquivos. Arquivos sem conteúdo podem aparecer apenas na árvore; caminhos excedentes podem ter sido omitidos.`
 
   return {
     directoryNames,
