@@ -1,7 +1,6 @@
 'use client'
 
-import { Plus } from 'lucide-react'
-
+import { AgentAvatar } from './agent-avatar'
 import { AGENT_PRESETS, CUSTOM_PRESET, type AgentPreset } from './presets'
 import { Panel, PanelHeader } from './panel'
 import type { CopilotConnection } from './types'
@@ -14,12 +13,12 @@ type HirePanelProps = {
 
 export function HirePanel({ connection, onHire, onOpenConnection }: HirePanelProps) {
   return (
-    <Panel aria-labelledby="hire-title">
+    <Panel aria-labelledby="hire-title" className="h-full">
       <PanelHeader
         titleId="hire-title"
         eyebrow="Contratar"
         title="Quem trabalha aqui"
-        hint="Escolha um cargo pronto ou escreva o seu. Cada agente tem uma ficha com instruções, modelo e se pede revisão."
+        hint="Selecione uma pessoa para adicionar ao fluxo. Configure as instruções, o modelo e a revisão na ficha."
       />
 
       {!connection ? (
@@ -31,31 +30,26 @@ export function HirePanel({ connection, onHire, onOpenConnection }: HirePanelPro
         </div>
       ) : null}
 
-      <ul className="mt-3 flex flex-col divide-y divide-border border-t border-border">
+      <ul aria-label="Agentes disponíveis" className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(112px,1fr))] gap-2 border-t border-border px-4 py-4">
         {AGENT_PRESETS.map((preset) => (
           <li key={preset.key}>
             <button
               type="button"
               onClick={() => onHire(preset)}
-              className="group flex w-full items-start gap-3 px-5 py-3 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/40"
+              aria-describedby={`agent-description-${preset.key}`}
+              title={firstLine(preset.instructions)}
+              className="group flex h-full w-full min-w-0 flex-col items-center gap-2 rounded-lg border border-border bg-card px-2 py-3 text-center transition-colors hover:border-brand hover:bg-secondary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/40"
             >
-              <span
-                aria-hidden
-                className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md border border-border bg-card text-muted-foreground transition-colors group-hover:border-brand group-hover:text-brand"
-              >
-                <Plus className="size-3.5" />
+              <span className="transition-transform group-hover:scale-105">
+                <AgentAvatar name={preset.name} showAdd />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-foreground">
+              <span className="min-w-0 w-full">
+                <span className="block truncate text-[13px] font-semibold text-foreground">{preset.name}</span>
+                <span className="mt-0.5 block min-h-8 text-[11px] leading-snug text-muted-foreground">
                   {preset.role}
-                  <span className="ml-2 font-mono text-[11px] font-normal uppercase tracking-[0.08em] text-muted-foreground">
-                    {preset.name}
-                  </span>
-                </span>
-                <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">
-                  {firstLine(preset.instructions)}
                 </span>
               </span>
+              <span id={`agent-description-${preset.key}`} className="sr-only">{firstLine(preset.instructions)}</span>
             </button>
           </li>
         ))}

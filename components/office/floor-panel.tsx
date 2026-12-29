@@ -17,6 +17,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
+import { AgentAvatar } from './agent-avatar'
 import { stepIndex } from './format'
 import { Panel, PanelHeader } from './panel'
 import type { Agent } from './types'
@@ -115,7 +116,7 @@ export function FloorPanel({
         </div>
       ) : (
         <div className="px-4 pb-5 pt-3 sm:px-5">
-          <ol className={cn('flex flex-col', horizontal && 'xl:gap-4 xl:flex-row xl:items-stretch')}>
+          <ol className={cn('flex flex-col', horizontal && 'scroll-slim xl:flex-row xl:items-start xl:gap-4 xl:overflow-x-auto xl:pb-2')}>
             {agents.map((agent, index) => {
               const status = deskStatus[agent.id]
               const isDragging = draggingId === agent.id
@@ -147,7 +148,7 @@ export function FloorPanel({
                   }}
                   className={cn(
                     'relative min-w-0 pb-7 pl-10 last:pb-0',
-                    horizontal && 'xl:flex-1 xl:pb-0 xl:pl-0',
+                    horizontal && 'xl:w-64 xl:flex-none xl:pb-0 xl:pl-0',
                     isDragging && 'opacity-40',
                   )}
                 >
@@ -202,7 +203,7 @@ export function FloorPanel({
 
                   <article
                     className={cn(
-                      'flex min-h-[112px] h-full cursor-grab flex-col rounded-xl border bg-card p-3 transition-colors active:cursor-grabbing',
+                      'flex min-h-[112px] cursor-grab flex-col rounded-xl border bg-card p-3 transition-colors active:cursor-grabbing',
                       horizontal && 'xl:min-h-[164px] xl:px-2 xl:pt-9',
                       status === 'working'
                         ? 'desk-live border-brand'
@@ -213,9 +214,12 @@ export function FloorPanel({
                     )}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold tracking-tight text-foreground">{agent.name}</p>
-                        <p className="truncate text-[13px] text-muted-foreground">{agent.role || 'sem cargo'}</p>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <AgentAvatar name={agent.name} size="sm" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold tracking-tight text-foreground">{agent.name}</p>
+                          <p className="truncate text-[13px] text-muted-foreground">{agent.role || 'sem cargo'}</p>
+                        </div>
                       </div>
                       <span
                         className={cn(

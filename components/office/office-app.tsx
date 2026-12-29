@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { Columns3, Rows3 } from 'lucide-react'
 
 import { AgentDialog } from './agent-dialog'
 import { ConnectDialog } from './connect-dialog'
@@ -23,7 +24,7 @@ export function OfficeApp() {
   const office = useOffice()
   const persistenceError = useOfficePersistenceError()
   const [hydrated, setHydrated] = useState(false)
-  const [layout, setLayout] = useState<'columns' | 'wide-pipeline'>('columns')
+  const [layout, setLayout] = useState<'columns' | 'wide-pipeline'>('wide-pipeline')
   const [connectOpen, setConnectOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
@@ -106,51 +107,55 @@ export function OfficeApp() {
         </div>
       ) : (
         <>
-          <nav aria-label="Layout da página" className="flex flex-wrap items-center gap-2">
-            <span className="mr-1 text-[12px] font-medium text-muted-foreground">Visualização:</span>
-            <button
-              type="button"
-              aria-pressed={layout === 'columns'}
-              onClick={() => setLayout('columns')}
-              className={`rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40 ${
-                layout === 'columns'
-                  ? 'border-brand bg-brand text-brand-foreground'
-                  : 'border-border bg-card text-foreground hover:bg-secondary'
-              }`}
-            >
-              Em Coluna
-            </button>
-            <button
-              type="button"
-              aria-pressed={layout === 'wide-pipeline'}
-              onClick={() => setLayout('wide-pipeline')}
-              className={`rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40 ${
-                layout === 'wide-pipeline'
-                  ? 'border-brand bg-brand text-brand-foreground'
-                  : 'border-border bg-card text-foreground hover:bg-secondary'
-              }`}
-            >
-              Em Linha
-            </button>
+          <nav aria-label="Layout da página" className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[12px] font-medium text-muted-foreground">Área de trabalho</p>
+            <div role="group" aria-label="Visualização dos painéis" className="inline-flex rounded-lg border border-border bg-card p-1">
+              <button
+                type="button"
+                aria-pressed={layout === 'columns'}
+                onClick={() => setLayout('columns')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40 ${
+                  layout === 'columns'
+                    ? 'bg-brand text-brand-foreground'
+                    : 'text-foreground hover:bg-secondary'
+                }`}
+              >
+                <Columns3 aria-hidden className="size-3.5" />
+                Em coluna
+              </button>
+              <button
+                type="button"
+                aria-pressed={layout === 'wide-pipeline'}
+                onClick={() => setLayout('wide-pipeline')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40 ${
+                  layout === 'wide-pipeline'
+                    ? 'bg-brand text-brand-foreground'
+                    : 'text-foreground hover:bg-secondary'
+                }`}
+              >
+                <Rows3 aria-hidden className="size-3.5" />
+                Em linha
+              </button>
+            </div>
           </nav>
 
           <main
-            className={`grid grid-cols-1 gap-4 lg:items-start ${
+            className={`grid grid-cols-1 gap-4 ${
               layout === 'wide-pipeline'
-                ? 'lg:grid-cols-2'
-                : 'lg:grid-cols-[220px_repeat(3,minmax(0,1fr))]'
+                ? 'lg:grid-cols-2 lg:items-stretch'
+                : 'lg:grid-cols-[220px_repeat(3,minmax(0,1fr))] lg:items-start'
             }`}
           >
             <div
               className={`min-w-0 ${
-                layout === 'wide-pipeline' ? 'order-1 lg:col-span-2 lg:col-start-1 lg:row-start-1' : ''
+                layout === 'wide-pipeline' ? 'order-1 lg:col-start-1 lg:row-start-1' : ''
               }`}
             >
               <HirePanel connection={connection} onHire={handleHire} onOpenConnection={openConnection} />
             </div>
             <div
               className={`min-w-0 ${
-                layout === 'wide-pipeline' ? 'order-2 lg:col-span-2 lg:col-start-1 lg:row-start-2' : ''
+                layout === 'wide-pipeline' ? 'order-3 lg:col-span-2 lg:col-start-1 lg:row-start-2' : ''
               }`}
             >
               <FloorPanel
@@ -166,7 +171,7 @@ export function OfficeApp() {
             </div>
             <div
               className={`min-w-0 ${
-                layout === 'wide-pipeline' ? 'order-4 lg:col-start-2 lg:row-start-3' : ''
+                layout === 'wide-pipeline' ? 'order-4 lg:col-span-2 lg:col-start-1 lg:row-start-3' : ''
               }`}
             >
               <TaskHistoryPanel
@@ -177,7 +182,7 @@ export function OfficeApp() {
             </div>
             <div
               className={`min-w-0 ${
-                layout === 'wide-pipeline' ? 'order-3 lg:col-start-1 lg:row-start-3' : ''
+                layout === 'wide-pipeline' ? 'order-2 lg:col-start-2 lg:row-start-1' : ''
               }`}
             >
               <TaskBoardPanel
