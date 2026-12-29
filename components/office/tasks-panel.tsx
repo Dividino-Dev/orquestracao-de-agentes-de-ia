@@ -19,7 +19,6 @@ type TaskBoardPanelProps = {
   tasks: Task[]
   agentsCount: number
   connection: CopilotConnection | null
-  workspaceReady: boolean
   onSelect: (id: string | null) => void
   onOpenConnection: () => void
 }
@@ -28,14 +27,13 @@ export function TaskBoardPanel({
   tasks,
   agentsCount,
   connection,
-  workspaceReady,
   onSelect,
   onOpenConnection,
 }: TaskBoardPanelProps) {
   const busy = tasks.some((task) => task.status === 'running')
 
-  function handleCreate(title: string, brief: string): boolean {
-    const id = createTask({ title, brief })
+  function handleCreate(title: string, brief: string, pdf?: Task['pdf']): boolean {
+    const id = createTask({ title, brief, pdf })
     if (!id) return false
     onSelect(id)
     void runTask(id)
@@ -53,7 +51,6 @@ export function TaskBoardPanel({
       <TaskComposer
         agentsCount={agentsCount}
         connected={!!connection}
-        workspaceReady={workspaceReady}
         busy={busy}
         onCreate={handleCreate}
         onOpenConnection={onOpenConnection}

@@ -3,6 +3,13 @@ import type { WorkspaceSpace } from './workspace'
 
 export type { CopilotConnection, ModelInfo }
 
+export type AgentDirectoryAccess = {
+  enabled: boolean
+  legacyAreasDismissed?: boolean
+  spaces: Array<{ space: WorkspaceSpace; description: string }>
+  directories: Array<{ id: string; name: string; description: string; write?: boolean }>
+}
+
 export type Agent = {
   id: string
   name: string
@@ -11,6 +18,7 @@ export type Agent = {
   model: string
   approval: boolean
   workspaceSpaces: WorkspaceSpace[]
+  directoryAccess?: AgentDirectoryAccess
   createdAt: number
 }
 
@@ -38,6 +46,7 @@ export type Task = {
   id: string
   title: string
   brief: string
+  pdf?: { name: string; description: string }
   status: TaskStatus
   steps: Step[]
   createdAt: number

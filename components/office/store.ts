@@ -46,6 +46,27 @@ function sanitize(raw: unknown): OfficeState {
             WORKSPACE_SPACES.some((validSpace) => validSpace === space),
           )
         : inferredSpaces
+      const savedAccess = a.directoryAccess
+      const directoryAccess = savedAccess && typeof savedAccess.enabled === 'boolean'
+        ? {
+            enabled: savedAccess.enabled,
+            legacyAreasDismissed: savedAccess.legacyAreasDismissed === true,
+            spaces: Array.isArray(savedAccess.spaces)
+              ? savedAccess.spaces.filter((item) => item && WORKSPACE_SPACES.includes(item.space)).map((item) => ({
+                  space: item.space,
+                  description: typeof item.description === 'string' ? item.description.slice(0, 500) : '',
+                }))
+              : [],
+            directories: Array.isArray(savedAccess.directories)
+              ? savedAccess.directories.filter((item) => item && typeof item.id === 'string' && typeof item.name === 'string').map((item) => ({
+                  id: item.id,
+                  name: item.name,
+                  description: typeof item.description === 'string' ? item.description.slice(0, 500) : '',
+                  write: item.write === true,
+                }))
+              : [],
+          }
+        : undefined
 
       return {
         id: a.id,
@@ -55,6 +76,7 @@ function sanitize(raw: unknown): OfficeState {
         model: typeof a.model === 'string' ? a.model : '',
         approval: a.approval === true,
         workspaceSpaces,
+        directoryAccess,
         createdAt: typeof a.createdAt === 'number' ? a.createdAt : Date.now(),
       }
     })
@@ -159,6 +181,10 @@ export function removeAgent(id: string) {
   mutate((current) => ({ ...current, agents: current.agents.filter((agent) => agent.id !== id) }))
 }
 
+export function clearAgents() {
+  mutate((current) => ({ ...current, agents: [] }))
+}
+
 export function moveAgent(id: string, offset: -1 | 1) {
   mutate((current) => {
     const from = current.agents.findIndex((agent) => agent.id === id)
@@ -229,7 +255,7 @@ export function disconnect() {
 
 /* --------------------------------- tarefas ---------------------------------- */
 
-export function createTask(input: { title: string; brief: string }): string | null {
+export function createTask(input: { title: string; brief: string; pdf?: Task['pdf'] }): string | null {
   const current = getOfficeSnapshot()
   if (current.agents.length === 0) return null
   const title = input.title.trim().slice(0, 160)
@@ -254,7 +280,7 @@ export function createTask(input: { title: string; brief: string }): string | nu
     finishedAt: null,
   }))
 
-  const task: Task = { id, title, brief, status: 'queued', steps, createdAt: now, updatedAt: now }
+  const task: Task = { id, title, brief, pdf: input.pdf, status: 'queued', steps, createdAt: now, updatedAt: now }
   mutate((prev) => ({ ...prev, tasks: [task, ...prev.tasks].slice(0, 40) }))
   return id
 }

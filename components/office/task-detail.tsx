@@ -1,6 +1,6 @@
 'use client'
 
-import { Check, Copy, Eye, FileCode2, Loader2, Play, RotateCcw, X } from 'lucide-react'
+import { Check, Copy, Eye, FileCode2, Loader2, Play, RotateCcw, Square, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -8,8 +8,8 @@ import { cn } from '@/lib/utils'
 
 import { clockTime, stepIndex } from './format'
 import { MarkdownLite } from './markdown-lite'
-import { runTask } from './run'
-import { patchStep, patchTask, resetFromStep, setTaskNote } from './store'
+import { assertAgentChangeAccess, cancelRun, runTask } from './run'
+import { patchStep, patchTask, resetFromStep, setTaskNote, useOffice } from './store'
 import { StatusPill, stepTone } from './status-pill'
 import { STEP_STATUS_LABEL, type Step, type Task } from './types'
 import { applyWorkspaceChanges, parseWorkspaceProposal, visibleAgentOutput, type WorkspaceProposal } from './workspace'
@@ -20,6 +20,7 @@ type TaskDetailProps = {
 }
 
 export function TaskDetail({ task, busy }: TaskDetailProps) {
+  const { agents } = useOffice()
   function handleRunAgain() {
     const first = task.steps[0]
     if (!first) return
@@ -42,7 +43,18 @@ export function TaskDetail({ task, busy }: TaskDetailProps) {
     <div className="border-t border-border bg-secondary/40 px-5 pb-5 pt-4">
       <div className="rounded-lg border border-border bg-card px-3.5 py-3">
         <p className="eyebrow text-muted-foreground">Briefing</p>
-        <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/90">{task.brief}</p>
+        {task.pdf ? (
+          <>
+            <p className="mt-1.5 break-words text-[13px] leading-relaxed text-foreground/90">
+              Briefing baseado no arquivo enviado: {task.pdf.name}
+            </p>
+            {task.pdf.description ? (
+              <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/90">{task.pdf.description}</p>
+            ) : null}
+          </>
+        ) : (
+          <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/90">{task.brief}</p>
+        )}
       </div>
 
       <ol className="mt-5">
@@ -54,6 +66,8 @@ export function TaskDetail({ task, busy }: TaskDetailProps) {
             index={index}
             isLast={index === task.steps.length - 1}
             busy={busy}
+            directoryNames={Object.fromEntries((agents.find((agent) => agent.id === step.agentId)?.directoryAccess?.directories ?? []).map((directory) => [`dir-${directory.id}`, directory.name]))}
+            cancelledStep={task.status === 'cancelled' && step.id === task.steps.find((item) => item.status === 'pending')?.id}
           />
         ))}
       </ol>
@@ -85,9 +99,11 @@ type StepItemProps = {
   index: number
   isLast: boolean
   busy: boolean
+  directoryNames: Record<string, string>
+  cancelledStep: boolean
 }
 
-function StepItem({ taskId, step, index, isLast, busy }: StepItemProps) {
+function StepItem({ taskId, step, index, isLast, busy, directoryNames, cancelledStep }: StepItemProps) {
   const noteId = useId()
   const [note, setNote] = useState('')
   const [copied, setCopied] = useState(false)
@@ -116,7 +132,11 @@ function StepItem({ taskId, step, index, isLast, busy }: StepItemProps) {
     setApplying(true)
     setApplyError(null)
     try {
-      if (proposal?.changes.length) await applyWorkspaceChanges(proposal.changes)
+      if (proposal) assertAgentChangeAccess(step.agentId, proposal.changes)
+      if (proposal?.changes.length) {
+        const changes = proposal.changes
+        await applyWorkspaceChanges(changes, () => assertAgentChangeAccess(step.agentId, changes))
+      }
       patchStep(taskId, step.id, { status: 'done', note: '', finishedAt: Date.now() })
       patchTask(taskId, (task) => ({ ...task, status: 'queued' }))
       void runTask(taskId)
@@ -170,9 +190,15 @@ function StepItem({ taskId, step, index, isLast, busy }: StepItemProps) {
       </div>
 
       {step.status === 'working' ? (
-        <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.08em] text-brand">
-          {step.output ? 'escrevendo a entrega…' : 'lendo o contexto…'}
-        </p>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-brand">
+            {step.output ? 'escrevendo a entrega…' : 'lendo o contexto…'}
+          </p>
+          <Button type="button" variant="outline" size="xs" onClick={() => cancelRun(taskId)}>
+            <Square />
+            Cancelar solicitação
+          </Button>
+        </div>
       ) : null}
 
       {step.output ? (
@@ -213,7 +239,7 @@ function StepItem({ taskId, step, index, isLast, busy }: StepItemProps) {
                 <details key={change.path} className="rounded-md border border-warning/60 bg-card">
                   <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-2 text-[12.5px] font-mono text-foreground">
                     <FileCode2 className="size-3.5 shrink-0 text-brand" />
-                    <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-sans">{change.space}</span>
+                    <span className="min-w-0 break-all rounded bg-secondary px-1.5 py-0.5 text-[10px] font-sans">{directoryNames[change.space] ?? change.space}</span>
                     <span className="break-all">{change.path}</span>
                   </summary>
                   <pre className="scroll-slim max-h-80 overflow-auto border-t border-border px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground">
@@ -240,7 +266,7 @@ function StepItem({ taskId, step, index, isLast, busy }: StepItemProps) {
             className="mt-1 w-full resize-y rounded-md border border-warning/60 bg-card px-2.5 py-2 text-[13px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-brand focus:ring-3 focus:ring-brand/20"
           />
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={() => void approve()} disabled={applying || !!proposalError}>
+            <Button type="button" size="sm" onClick={() => void approve()} disabled={busy || applying || !!proposalError}>
               {applying ? <Loader2 className="animate-spin" /> : <Check />}
               {applying
                 ? 'Aplicando…'
@@ -253,7 +279,7 @@ function StepItem({ taskId, step, index, isLast, busy }: StepItemProps) {
               size="sm"
               variant="outline"
               onClick={() => retryFromHere(true)}
-              disabled={applying}
+              disabled={busy || applying}
             >
               <RotateCcw />
               {note.trim() ? 'Refazer com ajustes' : 'Refazer entrega'}
@@ -282,6 +308,31 @@ function StepItem({ taskId, step, index, isLast, busy }: StepItemProps) {
             </span>
           </div>
         </div>
+      ) : null}
+
+      {step.status === 'done' || step.status === 'failed' || cancelledStep ? (
+        <details className="mt-3" open={cancelledStep || undefined}>
+          <summary className="cursor-pointer text-[13px] font-medium text-foreground">
+            Refazer solicitação com informações adicionais
+          </summary>
+          <label htmlFor={noteId} className="mt-2 block text-[12.5px] text-muted-foreground">
+            Informações ou ajustes para o agente
+          </label>
+          <textarea
+            id={noteId}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            rows={2}
+            className="mt-1 w-full resize-y rounded-md border border-border bg-card px-2.5 py-2 text-[13px] leading-relaxed text-foreground outline-none focus:border-brand focus:ring-3 focus:ring-brand/20"
+          />
+          <p className="mt-1 text-[12px] text-muted-foreground">
+            Os passos seguintes serão reiniciados; arquivos já aplicados não serão desfeitos.
+          </p>
+          <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => retryFromHere(true)} disabled={busy}>
+            <RotateCcw />
+            Refazer solicitação
+          </Button>
+        </details>
       ) : null}
     </li>
   )

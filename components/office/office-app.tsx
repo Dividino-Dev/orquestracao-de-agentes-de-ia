@@ -8,13 +8,11 @@ import { FloorPanel, type DeskStatus } from './floor-panel'
 import { HirePanel } from './hire-panel'
 import type { AgentPreset } from './presets'
 import { SiteHeader } from './site-header'
-import { addAgent, moveAgent, moveAgentTo, useOffice } from './store'
+import { addAgent, clearAgents, moveAgent, moveAgentTo, useOffice } from './store'
 import { TaskBoardPanel, TaskHistoryPanel } from './tasks-panel'
-import { initializeWorkspace, useWorkspace, REQUIRED_WORKSPACE_SPACES } from './workspace'
 
 export function OfficeApp() {
   const office = useOffice()
-  const workspace = useWorkspace()
   const [hydrated, setHydrated] = useState(false)
   const [layout, setLayout] = useState<'columns' | 'wide-pipeline'>('columns')
   const [connectOpen, setConnectOpen] = useState(false)
@@ -22,7 +20,7 @@ export function OfficeApp() {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
 
   useEffect(() => {
-    void initializeWorkspace().finally(() => setHydrated(true))
+    setHydrated(true)
   }, [])
 
   const connection = office.connection
@@ -65,9 +63,9 @@ export function OfficeApp() {
       role: preset.role,
       instructions: preset.instructions,
       approval: preset.approval,
+      directoryAccess: { enabled: false, spaces: [], directories: [] },
       model: connection?.models[0]?.id ?? '',
-      workspaceSpaces:
-        preset.key === 'backend' ? ['Microservico', 'BFF'] : preset.key === 'frontend' ? ['Frontend'] : [],
+      workspaceSpaces: [],
     })
     setEditingId(id)
   }
@@ -139,6 +137,8 @@ export function OfficeApp() {
                 onMove={moveAgent}
                 onReorder={moveAgentTo}
                 onEdit={setEditingId}
+                onClear={clearAgents}
+                busy={office.tasks.some((task) => task.status === 'running')}
                 orientation={layout === 'wide-pipeline' ? 'horizontal' : 'vertical'}
               />
             </div>
@@ -162,11 +162,6 @@ export function OfficeApp() {
                 tasks={office.tasks}
                 agentsCount={office.agents.length}
                 connection={connection}
-                workspaceReady={
-                  REQUIRED_WORKSPACE_SPACES.every(
-                    (space) => !!workspace.handles[space] && workspace.permissions[space] === 'granted',
-                  ) && (!workspace.handles.BFF || workspace.permissions.BFF === 'granted')
-                }
                 onSelect={setSelectedTaskId}
                 onOpenConnection={openConnection}
               />

@@ -1,5 +1,7 @@
 import 'server-only'
 
+import * as tls from 'node:tls'
+
 import {
   COPILOT_CLIENT_ID,
   COPILOT_SCOPES,
@@ -12,6 +14,10 @@ import {
 
 const GITHUB_API = 'https://api.github.com'
 const GITHUB_WEB = 'https://github.com'
+
+if (process.platform === 'win32' && tls.getCACertificates && tls.setDefaultCACertificates) {
+  tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...tls.getCACertificates('system')])
+}
 
 // Cabeçalhos do cliente oficial do Copilot no VS Code. A API do Copilot valida
 // estes campos, então eles são enviados em todas as chamadas server-side.

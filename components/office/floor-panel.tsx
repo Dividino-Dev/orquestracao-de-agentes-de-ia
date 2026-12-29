@@ -9,6 +9,7 @@ import {
   Circle,
   Eye,
   Loader2,
+  Trash2,
   X,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -19,8 +20,6 @@ import { cn } from '@/lib/utils'
 import { stepIndex } from './format'
 import { Panel, PanelHeader } from './panel'
 import type { Agent } from './types'
-import { useWorkspace } from './workspace'
-import { WorkspaceDirectorySelector } from './workspace-directory-selector'
 
 export type DeskStatus = 'working' | 'review' | 'passed' | 'failed' | 'pending'
 
@@ -30,6 +29,8 @@ type FloorPanelProps = {
   onMove: (id: string, offset: -1 | 1) => void
   onReorder: (id: string, targetId: string) => void
   onEdit: (id: string) => void
+  onClear: () => void
+  busy: boolean
   orientation?: 'vertical' | 'horizontal'
 }
 
@@ -39,12 +40,14 @@ export function FloorPanel({
   onMove,
   onReorder,
   onEdit,
+  onClear,
+  busy,
   orientation = 'vertical',
 }: FloorPanelProps) {
   const horizontal = orientation === 'horizontal'
-  const workspace = useWorkspace()
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
+  const [confirmClear, setConfirmClear] = useState(false)
 
   return (
     <Panel aria-labelledby="floor-title">
@@ -54,8 +57,8 @@ export function FloorPanel({
         title="Ordem do fluxo"
         hint={
           horizontal
-            ? 'O trabalho percorre as etapas da esquerda para a direita. Arraste uma etapa ou use as setas para mudar a ordem. Os diretórios são escolhidos nos cards Dev backend e Dev frontend.'
-            : 'Cada etapa entrega o resultado à próxima. Arraste uma etapa ou use as setas para mudar a ordem. Os diretórios são escolhidos nos cards Dev backend e Dev frontend.'
+            ? 'O trabalho percorre as etapas da esquerda para a direita. Arraste uma etapa ou use as setas para mudar a ordem. Configure os diretórios na ficha de cada agente.'
+            : 'Cada etapa entrega o resultado à próxima. Arraste uma etapa ou use as setas para mudar a ordem. Configure os diretórios na ficha de cada agente.'
         }
         aside={
           <span className="font-mono text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
@@ -64,10 +67,40 @@ export function FloorPanel({
         }
       />
 
-      {workspace.error ? (
-        <p role="alert" className="mx-5 mt-3 text-[12px] leading-relaxed text-destructive">
-          {workspace.error}
-        </p>
+      {agents.length > 0 ? (
+        <div className="px-5 pt-3">
+          {confirmClear ? (
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-[13px] text-muted-foreground">
+                Remover todos os agentes da pipeline? O histórico e a conexão serão mantidos.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="xs" variant="destructive" disabled={busy} onClick={() => {
+                  onClear()
+                  setConfirmClear(false)
+                }}>
+                  <Trash2 />
+                  Confirmar exclusão
+                </Button>
+                <Button type="button" size="xs" variant="outline" onClick={() => setConfirmClear(false)}>
+                  Cancelar
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              title={busy ? 'Cancele ou aguarde a tarefa em execução.' : 'Remover todos os agentes da pipeline'}
+              onClick={() => setConfirmClear(true)}
+            >
+              <Trash2 />
+              Apagar pipeline
+            </Button>
+          )}
+        </div>
       ) : null}
 
       {agents.length === 0 ? (
@@ -225,14 +258,6 @@ export function FloorPanel({
                         </span>
                       ) : null}
                     </div>
-
-                    {agent.workspaceSpaces.length > 0 ? (
-                      <div className="mt-2 flex flex-col gap-1.5 border-t border-border pt-2">
-                        {agent.workspaceSpaces.map((space) => (
-                          <WorkspaceDirectorySelector key={space} space={space} />
-                        ))}
-                      </div>
-                    ) : null}
 
                     <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-1.5">
                       <button

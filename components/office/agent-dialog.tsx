@@ -1,13 +1,14 @@
 'use client'
 
-import { Trash2 } from 'lucide-react'
+import { FolderOpen, FolderSync, Loader2, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 
 import { Modal } from './modal'
 import { removeAgent, updateAgent } from './store'
-import type { Agent, CopilotConnection } from './types'
+import type { Agent, AgentDirectoryAccess, CopilotConnection } from './types'
+import { chooseAgentDirectory, requestAgentDirectoryAccess, saveAgentDirectory } from './workspace'
 
 const fieldClass =
   'w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-brand focus:ring-3 focus:ring-brand/20 disabled:bg-secondary disabled:text-muted-foreground'
@@ -33,6 +34,9 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
   const [model, setModel] = useState('')
   const [instructions, setInstructions] = useState('')
   const [approval, setApproval] = useState(false)
+  const [directoryAccess, setDirectoryAccess] = useState<AgentDirectoryAccess>({ enabled: false, spaces: [], directories: [] })
+  const [directoryBusy, setDirectoryBusy] = useState(false)
+  const pendingHandles = useRef(new Map<string, FileSystemDirectoryHandle>())
   const [error, setError] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const loadedFor = useRef<string | null>(null)
@@ -49,6 +53,10 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
     setModel(agent.model)
     setInstructions(agent.instructions)
     setApproval(agent.approval)
+    setDirectoryAccess(agent.directoryAccess
+      ? { ...agent.directoryAccess, enabled: agent.directoryAccess.enabled && (agent.directoryAccess.legacyAreasDismissed || agent.directoryAccess.directories.length > 0 || agent.directoryAccess.spaces.length === 0) }
+      : { enabled: false, spaces: [], directories: [] })
+    pendingHandles.current.clear()
     setError(null)
     setConfirmRemove(false)
   }, [open, agent])
@@ -56,7 +64,7 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
   const models = connection?.models ?? []
   const modelInList = models.some((item) => item.id === model)
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!agent) return
     const nextName = name.trim()
@@ -66,14 +74,88 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
     }
     let nextModel = model
     if (models.length > 0 && !modelInList) nextModel = models[0].id
-    updateAgent(agent.id, {
-      name: nextName,
-      role: role.trim(),
-      instructions: instructions.trim(),
-      model: nextModel,
-      approval,
-    })
-    onClose()
+    setDirectoryBusy(true)
+    setError(null)
+    try {
+      for (const directory of directoryAccess.directories) {
+        const handle = pendingHandles.current.get(directory.id)
+        if (handle) await saveAgentDirectory(directory.id, handle)
+      }
+      updateAgent(agent.id, {
+        name: nextName,
+        role: role.trim(),
+        instructions: instructions.trim(),
+        model: nextModel,
+        approval,
+        directoryAccess: { ...directoryAccess, legacyAreasDismissed: true },
+      })
+      for (const directory of agent.directoryAccess?.directories ?? []) {
+        if (!directoryAccess.directories.some((item) => item.id === directory.id)) {
+          await saveAgentDirectory(directory.id, null)
+        }
+      }
+      onClose()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível salvar os diretórios.')
+    } finally {
+      setDirectoryBusy(false)
+    }
+  }
+
+  async function addDirectory() {
+    setDirectoryBusy(true)
+    setError(null)
+    try {
+      const handle = await chooseAgentDirectory()
+      const id = crypto.randomUUID()
+      pendingHandles.current.set(id, handle)
+      setDirectoryAccess((current) => ({
+        ...current,
+        directories: [...current.directories, { id, name: handle.name, description: '' }],
+      }))
+    } catch (reason) {
+      if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
+        setError(reason instanceof Error ? reason.message : 'Não foi possível selecionar o diretório.')
+      }
+    } finally {
+      setDirectoryBusy(false)
+    }
+  }
+
+  async function reauthorizeDirectory(id: string) {
+    setDirectoryBusy(true)
+    setError(null)
+    try {
+      const directory = directoryAccess.directories.find((item) => item.id === id)
+      await requestAgentDirectoryAccess(id, directory?.write ? 'readwrite' : 'read')
+    } catch (reason) {
+      if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
+        setError(reason instanceof Error ? reason.message : 'Não foi possível autorizar o diretório.')
+      }
+    } finally {
+      setDirectoryBusy(false)
+    }
+  }
+
+  async function setDirectoryWrite(id: string, write: boolean) {
+    setError(null)
+    if (write) {
+      setDirectoryBusy(true)
+      try {
+        await requestAgentDirectoryAccess(id, 'readwrite', pendingHandles.current.get(id))
+      } catch (reason) {
+        if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
+          setError(reason instanceof Error ? reason.message : 'Não foi possível autorizar a gravação no diretório.')
+        }
+        return
+      } finally {
+        setDirectoryBusy(false)
+      }
+    }
+    setDirectoryAccess((current) => ({
+      ...current,
+      directories: current.directories.map((item) => item.id === id ? { ...item, write } : item),
+    }))
   }
 
   function handleRemove() {
@@ -111,7 +193,7 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
             <Button type="button" variant="outline" size="sm" onClick={onClose}>
               Cancelar
             </Button>
-            <Button type="submit" form="agent-form" size="sm">
+            <Button type="submit" form="agent-form" size="sm" disabled={directoryBusy}>
               Salvar ficha
             </Button>
           </div>
@@ -195,6 +277,50 @@ export function AgentDialog({ open, agent, connection, onClose, onOpenConnection
             </span>
           </span>
         </label>
+
+        <div className="flex flex-col gap-3 border-t border-border pt-4">
+          <label className="flex cursor-pointer items-start gap-3 text-[13px] font-medium text-foreground">
+            <input
+              type="checkbox"
+              checked={directoryAccess.enabled}
+              onChange={(event) => setDirectoryAccess((current) => ({ ...current, enabled: event.target.checked }))}
+              className="mt-0.5 size-4 accent-brand"
+            />
+            Permitir que este agente leia diretórios
+          </label>
+          {directoryAccess.enabled ? (
+            <>
+              <p className="text-[12px] text-muted-foreground">A gravação exige autorização e revisão. Entregas anteriores continuam disponíveis aos agentes seguintes.</p>
+              {directoryAccess.directories.map((directory) => (
+                <div key={directory.id} className="flex flex-col gap-2 border-t border-border pt-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FolderOpen className="size-4 shrink-0" />
+                    <span className="min-w-0 flex-1 break-all text-[13px]">{directory.name}</span>
+                    {!pendingHandles.current.has(directory.id) ? (
+                      <Button type="button" size="icon-xs" variant="ghost" title="Reautorizar leitura" aria-label={`Reautorizar ${directory.name}`} disabled={directoryBusy} onClick={() => void reauthorizeDirectory(directory.id)}><FolderSync /></Button>
+                    ) : null}
+                    <Button type="button" size="icon-xs" variant="ghost" title="Remover diretório" aria-label={`Remover ${directory.name}`} disabled={directoryBusy} onClick={() => setDirectoryAccess((current) => ({
+                      ...current,
+                      directories: current.directories.filter((item) => item.id !== directory.id),
+                    }))}><X /></Button>
+                  </div>
+                  <input aria-label={`Descrição de ${directory.name}`} value={directory.description} maxLength={500} placeholder="Descrição do diretório" className={fieldClass} onChange={(event) => setDirectoryAccess((current) => ({
+                    ...current,
+                    directories: current.directories.map((item) => item.id === directory.id ? { ...item, description: event.target.value } : item),
+                  }))} />
+                  <label className="flex items-center gap-2 text-[12px] text-foreground">
+                    <input type="checkbox" checked={directory.write === true} disabled={directoryBusy} className="size-4 accent-brand" onChange={(event) => void setDirectoryWrite(directory.id, event.target.checked)} />
+                    Permitir gravação em {directory.name}
+                  </label>
+                </div>
+              ))}
+              <Button type="button" size="sm" variant="outline" className="self-start" disabled={directoryBusy || directoryAccess.directories.length >= 10} onClick={() => void addDirectory()}>
+                {directoryBusy ? <Loader2 className="animate-spin" /> : <FolderOpen />}
+                Adicionar diretório de leitura
+              </Button>
+            </>
+          ) : null}
+        </div>
 
         <Field
           label="Instruções"
